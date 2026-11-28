@@ -159,6 +159,8 @@ class ProfileRepository(context: Context) {
             put("password", profile.password)
             put("authType", profile.authType.name)
             put("skipCertificateVerification", profile.skipCertificateVerification)
+            put("openConnectGroup", profile.openConnectGroup)
+            put("openConnectGroupLabel", profile.openConnectGroupLabel)
             put("useNative", profile.useNative)
             put("disableDtls", profile.disableDtls)
             put("mtu", profile.mtu)
@@ -214,6 +216,8 @@ class ProfileRepository(context: Context) {
                 AuthType.PASSWORD
             },
             skipCertificateVerification = json.optBoolean("skipCertificateVerification", true),
+            openConnectGroup = json.optString("openConnectGroup", ""),
+            openConnectGroupLabel = json.optString("openConnectGroupLabel", ""),
             useNative = json.optBoolean("useNative", true),
             disableDtls = json.optBoolean("disableDtls", false),
             mtu = json.optInt("mtu", 1400),

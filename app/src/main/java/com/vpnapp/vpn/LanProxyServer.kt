@@ -3,6 +3,8 @@ package com.vpnapp.vpn
 import java.io.Closeable
 import java.io.DataInputStream
 import java.io.OutputStream
+import java.net.Inet4Address
+import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -21,13 +23,13 @@ internal class LanProxyServer(
     private val createSocket: () -> Socket,
     private val resolveHost: (String) -> InetAddress,
     private val prepareClient: (Socket) -> Boolean = { true },
-    listenAddress: InetSocketAddress = InetSocketAddress("0.0.0.0", settings.port)
+    listenAddress: InetSocketAddress = InetSocketAddress("0.0.0.0", settings.port),
+    private val connectTarget: ((String, Int) -> Socket)? = null
 ) : Closeable {
     private val closed = AtomicBoolean(false)
     private val executor = Executors.newCachedThreadPool()
     private val sockets = ConcurrentHashMap.newKeySet<Socket>()
-    // Browsers keep many CONNECT tunnels alive across tabs and origins. Sixteen
-    // slots are easily exhausted even by ordinary browsing. Keep a bounded budget
+    // Browsers keep many CONNECT tunnels alive across tabs and origins. Keep a bounded budget
     // large enough for that workload (at most two relay workers per tunnel).
     private val slots = Semaphore(128)
     private val accepted = AtomicInteger()
@@ -42,7 +44,38 @@ internal class LanProxyServer(
     val port: Int get() = listener.localPort
     fun status(): LanProxyStatus = LanProxyStatus(
         when { closed.get() || listener.isClosed -> "OFF"; !accepting -> "ERROR"; else -> "LISTENING" },
-        settings.protocol.name, settings.port, accepted.get(), forwarded.get(), lastError)
+        settings.protocol.name, settings.port, accepted.get(), forwarded.get(), lastError
+    )
+
+    companion object {
+        /** Accept private Wi-Fi, Hotspot, USB tethering, link-local, CGNAT, and loopback peers. */
+        internal fun isAllowedLanPeer(address: InetAddress): Boolean {
+            if (address.isLoopbackAddress || address.isSiteLocalAddress || address.isLinkLocalAddress) return true
+            val raw = address.address
+            if (address is Inet4Address && raw.size == 4) {
+                return isPrivateOrLocalIpv4(raw[0].toInt() and 0xff, raw[1].toInt() and 0xff)
+            }
+            if (address is Inet6Address && raw.size == 16) {
+                // IPv4-mapped IPv6 (::ffff:a.b.c.d)
+                val isV4Mapped = (0..9).all { raw[it].toInt() == 0 } &&
+                    (raw[10].toInt() and 0xff) == 0xff && (raw[11].toInt() and 0xff) == 0xff
+                if (isV4Mapped) {
+                    return isPrivateOrLocalIpv4(raw[12].toInt() and 0xff, raw[13].toInt() and 0xff)
+                }
+                // Unique Local IPv6 (fc00::/7)
+                if ((raw[0].toInt() and 0xfe) == 0xfc) return true
+            }
+            return false
+        }
+
+        private fun isPrivateOrLocalIpv4(first: Int, second: Int): Boolean =
+            first == 10 ||
+                first == 127 ||
+                (first == 172 && second in 16..31) ||
+                (first == 192 && second == 168) ||
+                (first == 169 && second == 254) ||
+                (first == 100 && second in 64..127)
+    }
 
     init {
         executor.execute {
@@ -52,13 +85,14 @@ internal class LanProxyServer(
                     accepting = false
                     break
                 }
-                if (!client.inetAddress.isSiteLocalAddress && !client.inetAddress.isLoopbackAddress) {
-                    client.close()
+                if (!isAllowedLanPeer(client.inetAddress)) {
+                    lastError = "Blocked a non-local connection. Only devices on your LAN or hotspot can connect."
+                    runCatching { client.close() }
                     continue
                 }
                 if (!slots.tryAcquire()) {
                     lastError = "LAN proxy connection capacity reached. Close unused connections and retry."
-                    client.close()
+                    runCatching { client.close() }
                     continue
                 }
                 sockets.add(client)
@@ -74,7 +108,7 @@ internal class LanProxyServer(
                     }
                 } catch (_: RuntimeException) {
                     sockets.remove(client)
-                    client.close()
+                    runCatching { client.close() }
                     slots.release()
                 }
             }
@@ -84,6 +118,25 @@ internal class LanProxyServer(
     private fun target(host: String, port: Int): Socket {
         require(port in 1..65535 && host.isNotBlank() && '\u0000' !in host)
         check(!closed.get())
+        val directConnector = connectTarget
+        if (directConnector != null) {
+            val socket = try {
+                directConnector(host, port)
+            } catch (error: Exception) {
+                lastError = "VPN could not connect to a destination. Check that this profile has Internet access."
+                throw error
+            }
+            sockets.add(socket)
+            if (closed.get()) {
+                sockets.remove(socket)
+                runCatching { socket.close() }
+                error("LAN proxy closed")
+            }
+            forwarded.incrementAndGet()
+            lastError = null
+            return socket
+        }
+
         val socket = try { createSocket() } catch (error: Exception) {
             lastError = "VPN network is unavailable. Reconnect this profile and retry."
             throw error
@@ -110,20 +163,19 @@ internal class LanProxyServer(
     }
 
     private fun serve(client: Socket) {
-        // This accepted socket replies to the LAN peer, not to the Internet. Keep its
-        // responses outside the TUN even when the VPN captures private-address routes.
-        // Upstream sockets are separately and explicitly bound to the active VPN.
+        // Keep LAN peer replies outside the TUN even when the VPN captures private-address routes.
         val prepared = runCatching { prepareClient(client) }.getOrDefault(false)
         if (!prepared) {
             lastError = "Android could not prepare the LAN reply route. Reconnect VPN and retry."
             return
         }
+        runCatching { client.tcpNoDelay = true }
         client.soTimeout = 10000
         val input = DataInputStream(client.getInputStream())
         val output = client.getOutputStream()
         val first = input.readUnsignedByte()
         val upstream = if (first == 5) {
-            if (settings.protocol != LanProxyProtocol.SOCKS5) {
+            if (settings.protocol == LanProxyProtocol.HTTP) {
                 lastError = "Client used SOCKS5, but this port is HTTP. Select HTTP on the other device."
                 output.write(byteArrayOf(5, 255.toByte()))
                 output.flush()
@@ -131,7 +183,7 @@ internal class LanProxyServer(
             }
             socksConnect(input, output) ?: return
         } else {
-            if (settings.protocol != LanProxyProtocol.HTTP) {
+            if (settings.protocol == LanProxyProtocol.SOCKS5) {
                 lastError = "Client used HTTP, but this port is SOCKS5. Match the proxy type on both devices."
                 httpError(output, "400 Bad Request", "This port uses SOCKS5, not HTTP.")
                 return
@@ -140,6 +192,7 @@ internal class LanProxyServer(
         }
         upstream.use { remote ->
             try {
+                runCatching { remote.tcpNoDelay = true }
                 client.soTimeout = 120000
                 remote.soTimeout = 120000
                 executor.execute {
@@ -189,7 +242,7 @@ internal class LanProxyServer(
         val reserved = input.readUnsignedByte()
         if (version != 5 || command != 1 || reserved != 0) {
             lastError = "This SOCKS5 proxy supports TCP CONNECT only; UDP and BIND are unavailable."
-            socksReply(output, 7) // CONNECT only; never advertise UDP or BIND support.
+            socksReply(output, 7)
             return null
         }
         val host = when (input.readUnsignedByte()) {
@@ -242,25 +295,27 @@ internal class LanProxyServer(
             httpError(output, "400 Bad Request", "Use this address as an HTTP proxy.")
             return null
         }
-        val upstream = try { target(uri.host, if (uri.port != -1) uri.port else if (connect) 443 else 80) }
+        val cleanHost = uri.host.removeSurrounding("[", "]")
+        val upstream = try { target(cleanHost, if (uri.port != -1) uri.port else if (connect) 443 else 80) }
         catch (_: Exception) {
             httpError(output, "502 Bad Gateway", "The VPN could not reach the destination.")
             return null
         }
         try {
-        if (connect) output.write("HTTP/1.1 200 Connection Established\r\n\r\n".toByteArray(Charsets.US_ASCII))
-        else {
-            val path = uri.rawPath.orEmpty().ifEmpty { "/" } + (uri.rawQuery?.let { "?$it" } ?: "")
-            // Credentials left in an old client's proxy configuration must never reach destination sites.
-            val forwarded = lines.drop(1).filter {
-                it.isNotEmpty() && !it.startsWith("Proxy-", true) && !it.startsWith("Connection:", true)
+            if (connect) output.write("HTTP/1.1 200 Connection Established\r\n\r\n".toByteArray(Charsets.US_ASCII))
+            else {
+                val path = uri.rawPath.orEmpty().ifEmpty { "/" } + (uri.rawQuery?.let { "?$it" } ?: "")
+                val forwarded = lines.drop(1).filter {
+                    it.isNotEmpty() && !it.startsWith("Proxy-", true) && !it.startsWith("Connection:", true)
+                }
+                upstream.getOutputStream().write(
+                    ("${request[0]} $path ${request[2]}\r\n" +
+                        forwarded.joinToString("\r\n") + "\r\nConnection: close\r\n\r\n").toByteArray(Charsets.ISO_8859_1)
+                )
+                upstream.getOutputStream().flush()
             }
-            upstream.getOutputStream().write(("${request[0]} $path ${request[2]}\r\n" +
-                forwarded.joinToString("\r\n") + "\r\nConnection: close\r\n\r\n").toByteArray(Charsets.ISO_8859_1))
-            upstream.getOutputStream().flush()
-        }
-        output.flush()
-        return upstream
+            output.flush()
+            return upstream
         } catch (error: Exception) {
             sockets.remove(upstream)
             upstream.close()
@@ -270,8 +325,10 @@ internal class LanProxyServer(
 
     private fun httpError(output: OutputStream, status: String, message: String) {
         val body = message.toByteArray(Charsets.US_ASCII)
-        output.write(("HTTP/1.1 $status\r\nContent-Type: text/plain\r\nContent-Length: ${body.size}\r\n" +
-            "Connection: close\r\n\r\n").toByteArray(Charsets.US_ASCII))
+        output.write(
+            ("HTTP/1.1 $status\r\nContent-Type: text/plain\r\nContent-Length: ${body.size}\r\n" +
+                "Connection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
+        )
         output.write(body)
         output.flush()
     }

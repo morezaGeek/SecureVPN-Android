@@ -151,6 +151,8 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
     val profiles by viewModel.profiles.collectAsStateWithLifecycle()
     val selectedProfile by viewModel.selectedProfile.collectAsStateWithLifecycle()
     val smartPreparing by viewModel.smartPreparing.collectAsStateWithLifecycle()
+    val fetchingOpenConnectGroups by viewModel.fetchingOpenConnectGroups.collectAsStateWithLifecycle()
+    val openConnectGroupPrompt by viewModel.openConnectGroupPrompt.collectAsStateWithLifecycle()
     val logs by viewModel.logs.collectAsStateWithLifecycle()
     val subscriptions by viewModel.subscriptions.collectAsStateWithLifecycle()
     val subscriptionImport by viewModel.subscriptionImport.collectAsStateWithLifecycle()
@@ -389,6 +391,8 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
             HomeScreen(
                 smartPreparing = smartPreparing,
                 onCancelSmartConnection = viewModel::cancelSmartConnection,
+                fetchingOpenConnectGroups = fetchingOpenConnectGroups,
+                onCancelOpenConnectGroup = viewModel::cancelOpenConnectGroup,
                 localAddresses = localAddresses,
                 connectionInfo = connectionInfo,
                 profiles = profiles,
@@ -553,6 +557,96 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
         }) { Text(if (subscriptionImport.loading) "Cancel" else "OK") } })
 
     sharePayload?.let { LinkShareDialog(it) { sharePayload = null } }
+    openConnectGroupPrompt?.let { prompt ->
+        var selectedValue by remember(prompt) { mutableStateOf(prompt.initialGroupValue) }
+        var searchQuery by remember(prompt) { mutableStateOf("") }
+        val filtered = remember(prompt.groups, searchQuery) {
+            val q = searchQuery.trim()
+            if (q.isEmpty()) prompt.groups
+            else prompt.groups.filter { it.label.contains(q, ignoreCase = true) || it.value.contains(q, ignoreCase = true) }
+        }
+        val activeGroup = remember(prompt.groups, filtered, selectedValue) {
+            prompt.groups.firstOrNull { it.value == selectedValue } ?: filtered.firstOrNull()
+        }
+        AlertDialog(
+            onDismissRequest = viewModel::cancelOpenConnectGroup,
+            title = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Select Server Group")
+                    Text(
+                        text = "${prompt.profile.name} · ${prompt.profile.serverAddress}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (prompt.groups.size > 6) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text("Search ${prompt.groups.size} groups...") },
+                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    androidx.compose.foundation.lazy.LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        if (filtered.isEmpty()) {
+                            item {
+                                Text(
+                                    "No matching groups found",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        } else {
+                            items(filtered.size) { index ->
+                                val group = filtered[index]
+                                val isSelected = activeGroup?.value == group.value
+                                Surface(
+                                    onClick = { selectedValue = group.value },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    androidx.compose.foundation.layout.Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                                    ) {
+                                        RadioButton(
+                                            selected = isSelected,
+                                            onClick = { selectedValue = group.value }
+                                        )
+                                        Text(
+                                            text = group.label,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = activeGroup != null,
+                    onClick = { activeGroup?.let(viewModel::confirmOpenConnectGroup) }
+                ) { Text("Connect") }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::cancelOpenConnectGroup) { Text("Cancel") }
+            }
+        )
+    }
     pendingImport?.let { text ->
         val parsed = remember(text) { ShareLinkCodec.parseImport(text) }
         var subscriptionName by rememberSaveable(text) { mutableStateOf("") }

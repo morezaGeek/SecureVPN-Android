@@ -45,6 +45,8 @@ data class VpnProfile(
     val skipCertificateVerification: Boolean = true,
     
     // OpenConnect specific (functional options)
+    val openConnectGroup: String = "",      // Selected authgroup value (e.g. "fr-par")
+    val openConnectGroupLabel: String = "", // Selected authgroup display label
     val useNative: Boolean = true,       // Use native libopenconnect for DTLS
     val disableDtls: Boolean = false,    // Enable DTLS by default
     val mtu: Int = 1400,                 // Custom MTU

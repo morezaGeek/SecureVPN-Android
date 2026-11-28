@@ -53,6 +53,9 @@ fun AddEditProfileScreen(
     var showAdvanced by remember { mutableStateOf(false) }
     
     // Protocol-specific (OpenConnect only)
+    var openConnectGroupInput by remember {
+        mutableStateOf(existingProfile?.openConnectGroupLabel?.ifEmpty { existingProfile.openConnectGroup } ?: "")
+    }
     var disableDtls by remember { mutableStateOf(existingProfile?.disableDtls ?: false) }
     var mtu by remember { mutableStateOf(existingProfile?.mtu?.toString() ?: "1400") }
     var useNative by remember { mutableStateOf(existingProfile?.useNative ?: true) }
@@ -155,6 +158,12 @@ fun AddEditProfileScreen(
                             username = username,
                             password = password,
                             authType = authType,
+                            openConnectGroup = run {
+                                val trimmed = openConnectGroupInput.trim()
+                                val existingLabel = existingProfile?.openConnectGroupLabel?.ifEmpty { existingProfile.openConnectGroup } ?: ""
+                                if (existingProfile != null && trimmed == existingLabel) existingProfile.openConnectGroup else trimmed
+                            },
+                            openConnectGroupLabel = openConnectGroupInput.trim(),
                             disableDtls = disableDtls,
                             mtu = mtu.toIntOrNull() ?: 1400,
                             useNative = useNative,
@@ -794,6 +803,23 @@ fun AddEditProfileScreen(
                 colors = textFieldColors(),
                 singleLine = true
             )
+
+            if (protocol == VpnProtocol.OPENCONNECT) {
+                OutlinedTextField(
+                    value = openConnectGroupInput,
+                    onValueChange = { openConnectGroupInput = it },
+                    label = { Text("Group (Optional)") },
+                    placeholder = { Text("Prompted automatically when connecting") },
+                    supportingText = { Text("If the server provides multiple groups, you will be asked to choose one on connect.") },
+                    leadingIcon = {
+                        Icon(Icons.Default.Groups, contentDescription = null, tint = CurrentAccent)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = textFieldColors(),
+                    singleLine = true
+                )
+            }
             
             // Country Selection (Optional)
             SectionTitle("Country Appearance")

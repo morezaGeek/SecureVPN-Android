@@ -32,7 +32,16 @@ import kotlin.coroutines.coroutineContext
 import com.vpnapp.vpn.singbox.ProbeEndpoint
 import com.vpnapp.vpn.singbox.TunnelDns
 import com.vpnapp.vpn.singbox.TunnelDnsSettings
+import com.vpnapp.vpn.openconnect.OpenConnectAuthGroup
+import com.vpnapp.vpn.openconnect.OpenConnectGroupFetcher
 import com.vpnapp.util.ProbeHttp
+
+data class OpenConnectGroupPrompt(
+    val profile: VpnProfile,
+    val groups: List<OpenConnectAuthGroup>,
+    val promptMessage: String?,
+    val initialGroupValue: String
+)
 
 class VpnViewModel @JvmOverloads constructor(application: Application,
     private val subscriptionFetcher: (String, String, String?) -> Pair<VpnSubscription, List<VpnProfile>>? = V2RayLinkParser::fetchSubscriptionOrThrow,
@@ -113,6 +122,13 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
     private var smartRequestGeneration = 0L
     private val _smartPreparing = MutableStateFlow(false)
     val smartPreparing: StateFlow<Boolean> = _smartPreparing.asStateFlow()
+    private var openConnectGroupJob: Job? = null
+    private var openConnectRequestGeneration = 0L
+    private var pendingOpenConnectOnReady: ((VpnProfile) -> Unit)? = null
+    private val _fetchingOpenConnectGroups = MutableStateFlow(false)
+    val fetchingOpenConnectGroups: StateFlow<Boolean> = _fetchingOpenConnectGroups.asStateFlow()
+    private val _openConnectGroupPrompt = MutableStateFlow<OpenConnectGroupPrompt?>(null)
+    val openConnectGroupPrompt: StateFlow<OpenConnectGroupPrompt?> = _openConnectGroupPrompt.asStateFlow()
     @Volatile private var connectionGeneration = 0L
     private var originalNetwork: Network? = null
     private val connectivity = application.getSystemService(ConnectivityManager::class.java)
@@ -473,6 +489,7 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
     
     fun updateProfile(profile: VpnProfile) {
         if (_smartPreparing.value && _selectedProfile.value?.id == profile.id) cancelSmartConnection()
+        if ((_fetchingOpenConnectGroups.value || _openConnectGroupPrompt.value != null) && _selectedProfile.value?.id == profile.id) cancelOpenConnectGroup()
         _profiles.update { profiles ->
             profiles.map { if (it.id == profile.id) {
                 val edited = if (XHttpSmartPolicy.sameConnection(it, profile)) profile else profile.copy(v2raySmartXhttpMode = null)
@@ -488,6 +505,7 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
     
     fun deleteProfile(profileId: String) {
         if (_smartPreparing.value && _selectedProfile.value?.id == profileId) cancelSmartConnection()
+        if ((_fetchingOpenConnectGroups.value || _openConnectGroupPrompt.value != null) && _selectedProfile.value?.id == profileId) cancelOpenConnectGroup()
         val profile = _profiles.value.find { it.id == profileId }
         _profiles.update { it.filter { p -> p.id != profileId } }
         profileRepository.saveProfiles(_profiles.value)
@@ -502,6 +520,7 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
     
     fun selectProfile(profile: VpnProfile) {
         if (_smartPreparing.value && _selectedProfile.value?.id != profile.id) cancelSmartConnection()
+        if ((_fetchingOpenConnectGroups.value || _openConnectGroupPrompt.value != null) && _selectedProfile.value?.id != profile.id) cancelOpenConnectGroup()
         val selected = _profiles.value.find { it.id == profile.id } ?: XHttpModePolicy.apply(profile, _forceXhttpStreamUp.value)
         _selectedProfile.value = selected
         _connectionInfo.update { if (it.state in listOf(ConnectionState.DISCONNECTED, ConnectionState.ERROR)) it.copy(profile = selected) else it }
@@ -530,6 +549,66 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
             return
         }
         connect()
+        if (profile.protocol == VpnProtocol.OPENCONNECT) {
+            val request = ++openConnectRequestGeneration
+            pendingOpenConnectOnReady = onReady
+            _openConnectGroupPrompt.value = null
+            _fetchingOpenConnectGroups.value = true
+            addLog(profile.id, profile.name, LogLevel.INFO, "Checking OpenConnect groups on ${profile.serverAddress}...")
+            openConnectGroupJob?.cancel()
+            openConnectGroupJob = viewModelScope.launch {
+                try {
+                    val result = withContext(Dispatchers.IO) {
+                        OpenConnectGroupFetcher.fetch(
+                            serverAddress = profile.serverAddress,
+                            port = profile.port,
+                            skipCertVerify = profile.skipCertificateVerification,
+                            network = physicalNetwork()
+                        )
+                    }
+                    coroutineContext.ensureActive()
+                    if (request != openConnectRequestGeneration || _connectionInfo.value.state != ConnectionState.CONNECTING) return@launch
+                    _fetchingOpenConnectGroups.value = false
+
+                    when {
+                        result.groups.size >= 2 -> {
+                            val matchedSaved = result.groups.firstOrNull { g ->
+                                (profile.openConnectGroup.isNotBlank() &&
+                                    (g.value == profile.openConnectGroup || g.label == profile.openConnectGroup)) ||
+                                    (profile.openConnectGroupLabel.isNotBlank() && g.label == profile.openConnectGroupLabel)
+                            }
+                            val serverDefault = result.groups.firstOrNull { it.selected }
+                            val initial = matchedSaved?.value ?: serverDefault?.value ?: result.groups.first().value
+                            _openConnectGroupPrompt.value = OpenConnectGroupPrompt(
+                                profile = profile,
+                                groups = result.groups,
+                                promptMessage = result.promptMessage,
+                                initialGroupValue = initial
+                            )
+                        }
+                        result.groups.size == 1 -> {
+                            val only = result.groups.first()
+                            val updated = persistOpenConnectGroup(profile, only)
+                            pendingOpenConnectOnReady = null
+                            onReady(updated)
+                        }
+                        else -> {
+                            pendingOpenConnectOnReady = null
+                            onReady(profile)
+                        }
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (request != openConnectRequestGeneration || _connectionInfo.value.state != ConnectionState.CONNECTING) return@launch
+                    _fetchingOpenConnectGroups.value = false
+                    addLog(profile.id, profile.name, LogLevel.WARNING, "Group check skipped (${e.message}); continuing connection...")
+                    pendingOpenConnectOnReady = null
+                    onReady(profile)
+                }
+            }
+            return
+        }
         if (!XHttpModePolicy.isXHttp(profile) || profile.v2rayXhttpModeOverride != "smart") {
             onReady(profile)
             return
@@ -588,6 +667,37 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
         if (_connectionInfo.value.state !in listOf(ConnectionState.DISCONNECTED, ConnectionState.ERROR)) return
         _connectionInfo.update { it.copy(state = ConnectionState.ERROR, profile = profile, errorMessage = reason) }
         addLog(profile.id, profile.name, LogLevel.ERROR, reason)
+    }
+
+    private fun persistOpenConnectGroup(profile: VpnProfile, group: OpenConnectAuthGroup): VpnProfile {
+        val updated = profile.copy(openConnectGroup = group.value, openConnectGroupLabel = group.label)
+        _profiles.update { list -> list.map { if (it.id == updated.id) updated else it } }
+        if (_selectedProfile.value?.id == updated.id) _selectedProfile.value = updated
+        _connectionInfo.update { it.copy(profile = updated) }
+        profileRepository.saveProfiles(_profiles.value)
+        addLog(updated.id, updated.name, LogLevel.INFO, "Selected OpenConnect group: ${group.label}")
+        return updated
+    }
+
+    fun confirmOpenConnectGroup(group: OpenConnectAuthGroup) {
+        val prompt = _openConnectGroupPrompt.value ?: return
+        val ready = pendingOpenConnectOnReady
+        _openConnectGroupPrompt.value = null
+        _fetchingOpenConnectGroups.value = false
+        pendingOpenConnectOnReady = null
+        val updated = persistOpenConnectGroup(prompt.profile, group)
+        ready?.invoke(updated)
+    }
+
+    fun cancelOpenConnectGroup() {
+        if (!_fetchingOpenConnectGroups.value && _openConnectGroupPrompt.value == null) return
+        openConnectRequestGeneration++
+        openConnectGroupJob?.cancel()
+        openConnectGroupJob = null
+        pendingOpenConnectOnReady = null
+        _fetchingOpenConnectGroups.value = false
+        _openConnectGroupPrompt.value = null
+        _connectionInfo.update { it.copy(state = ConnectionState.DISCONNECTED, errorMessage = null) }
     }
 
     fun cancelSmartConnection() {

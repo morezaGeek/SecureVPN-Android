@@ -22,7 +22,7 @@ data class LanProxyStatus(
             val state = intent.getStringExtra("lan_status_state") ?: return null
             if (state !in setOf("OFF", "WAITING", "LISTENING", "ERROR")) return null
             val protocol = intent.getStringExtra("lan_status_protocol") ?: return null
-            if (protocol !in setOf("HTTP", "SOCKS5")) return null
+            if (protocol !in setOf("MIXED", "HTTP", "SOCKS5")) return null
             val port = intent.getIntExtra("lan_status_port", 0)
             if (port !in 1024..65535) return null
             return LanProxyStatus(state, protocol, port,

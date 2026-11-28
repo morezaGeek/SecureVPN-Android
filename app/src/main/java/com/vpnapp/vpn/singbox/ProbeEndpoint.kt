@@ -30,14 +30,16 @@ data class ProbeEndpoint(val port: Int, val username: String, val password: Stri
         }
     }
 
-    fun connect(host: String, destinationPort: Int): Socket = connect(host, destinationPort, {})
-    fun connect(host: String, destinationPort: Int, registerSocket: (Socket) -> Unit): Socket {
+    fun connect(host: String, destinationPort: Int): Socket = connect(host, destinationPort, {}, 5000)
+    fun connect(host: String, destinationPort: Int, registerSocket: (Socket) -> Unit): Socket =
+        connect(host, destinationPort, registerSocket, 5000)
+    fun connect(host: String, destinationPort: Int, registerSocket: (Socket) -> Unit, timeoutMs: Int): Socket {
         val socket = Socket()
         try {
             registerSocket(socket)
-            socket.soTimeout = 5000
+            socket.soTimeout = timeoutMs
             socket.tcpNoDelay = true
-            socket.connect(InetSocketAddress("127.0.0.1", port), 3000)
+            socket.connect(InetSocketAddress("127.0.0.1", port), timeoutMs.coerceAtMost(5000))
             val input = DataInputStream(socket.getInputStream())
             val output = socket.getOutputStream()
             output.write(byteArrayOf(5, 1, 2)); output.flush()

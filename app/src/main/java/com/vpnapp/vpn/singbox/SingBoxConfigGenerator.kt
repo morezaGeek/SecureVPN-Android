@@ -199,6 +199,8 @@ object SingBoxConfigGenerator {
                 val host = resolvedProfile.serverAddress.let { if (it.contains(":")) "[$it]" else it }
                 put("server", "https://$host:${profile.port}")
                 put("username", profile.username); put("password", profile.password)
+                profile.openConnectGroup.trim().ifEmpty { profile.openConnectGroupLabel.trim() }
+                    .takeIf { it.isNotEmpty() }?.let { put("auth_group", it) }
                 put("flavor", "anyconnect"); put("no_udp", profile.disableDtls)
                 put("ipv6_disabled", !preferIpv6)
                 put("mtu", profile.mtu); put("dpd_interval", "20s"); put("reconnect_timeout", "60s")

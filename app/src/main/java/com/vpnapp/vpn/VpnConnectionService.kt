@@ -94,6 +94,7 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
     }
     private var lanProxy: LanVpnProxy? = null
     private var lanNetwork: android.net.Network? = null
+    private var lanProbe: com.vpnapp.vpn.singbox.ProbeEndpoint? = null
     private var lanConfig: LanShareSettings? = null
     private var lanStartError: String? = null
     private val lanLock=Any()
@@ -111,18 +112,26 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
     private fun syncLanProxy(): Unit = synchronized(lanLock) {
         val config=runtimeLan ?: LanShareSettings.read(this)
         val cm=getSystemService(android.net.ConnectivityManager::class.java)
-        val network=if (_isRunning.value && config.enabled && !isDisconnecting.get() && !isCancellationRequested.get() && !serviceDestroyed) cm.allNetworks.firstOrNull {
+        val canRun = _isRunning.value && config.enabled && !isDisconnecting.get() && !isCancellationRequested.get() && !serviceDestroyed
+        val probe = if (canRun) com.vpnapp.vpn.singbox.ProbeEndpoint.active else null
+        val network = if (canRun && probe == null) cm.allNetworks.firstOrNull {
             cm.getNetworkCapabilities(it)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)==true
         } else null
-        if(config==lanConfig && network==lanNetwork && (network==null || lanProxy!=null)) {
+        val ready = probe != null || network != null
+        if(config==lanConfig && probe==lanProbe && network==lanNetwork && (!ready || lanProxy!=null)) {
             publishLanStatus(config)
             return
         }
-        runCatching { lanProxy?.close() };lanProxy=null;lanNetwork=network;lanConfig=config
+        runCatching { lanProxy?.close() };lanProxy=null;lanNetwork=network;lanProbe=probe;lanConfig=config
         lanStartError=null
-        if(network!=null) runCatching { lanProxy=LanVpnProxy(config,network,protectClient={ protect(it) }) }
+        if(ready) runCatching {
+            val lanRoutesExcluded = currentBypassPrivateIps || config.enabled
+            lanProxy=LanVpnProxy(config, probe, network, protectClient={ socket ->
+                protect(socket) || lanRoutesExcluded
+            })
+        }
             .onFailure { Log.w(TAG,"LAN proxy could not start",it)
-                lanStartError="Could not open this proxy port. Choose another port and save, or reconnect VPN."
+                lanStartError="Could not open port ${config.port}. Choose another port or reconnect VPN."
                 sendBroadcast(Intent(ACTION_VPN_STATUS).setPackage(packageName).putExtra(EXTRA_STATUS,"LOG")
                     .putExtra("message","LAN sharing could not start: ${it.message}")) }
         publishLanStatus(config)
@@ -464,6 +473,8 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
         const val EXTRA_PROFILE_NAME = "profile_name"
         const val EXTRA_PROFILE_ID = "profile_id"
         const val EXTRA_DISABLE_DTLS = "disable_dtls"
+        const val EXTRA_OPENCONNECT_GROUP = "openconnect_group"
+        const val EXTRA_OPENCONNECT_GROUP_LABEL = "openconnect_group_label"
         const val EXTRA_CONNECTION_TIME = "connection_time"
         const val EXTRA_PUBLIC_IP = "public_ip"
         
@@ -618,6 +629,8 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
                 val tcpNoDelay = intent.getBooleanExtra(EXTRA_TCP_NODELAY, true)
                 val disableDtls = intent.getBooleanExtra(EXTRA_DISABLE_DTLS, false)
                 val useNative = intent.getBooleanExtra(EXTRA_USE_NATIVE, true)
+                val openConnectGroup = intent.getStringExtra(EXTRA_OPENCONNECT_GROUP) ?: ""
+                val openConnectGroupLabel = intent.getStringExtra(EXTRA_OPENCONNECT_GROUP_LABEL) ?: ""
                 
                 currentExcludedApps = intent.getStringArrayListExtra(EXTRA_EXCLUDED_APPS) ?: emptyList()
                 val profileName = intent.getStringExtra(EXTRA_PROFILE_NAME) ?: "SecureVPN"
@@ -625,7 +638,7 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
                 Log.d(TAG, "Split Tunneling: ${currentExcludedApps.size} apps excluded")
                 FileLogger.write("ACTION_CONNECT received. Starting connection...")
                 
-                connect(profileName, serverIp, serverPort, username, password, skipCertVerify, bufferSize, tcpNoDelay, disableDtls, mtu, useNative)
+                connect(profileName, serverIp, serverPort, username, password, skipCertVerify, bufferSize, tcpNoDelay, disableDtls, mtu, useNative, openConnectGroup, openConnectGroupLabel)
             }
             ACTION_LAN_SHARE_CONFIG -> {
                 runtimeLan=LanShareSettings.fromIntent(intent) ?: runtimeLan
@@ -801,7 +814,7 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
 
     private var connectionTimeoutJob: Job? = null
     
-    private fun connect(profileName: String, serverIp: String, serverPort: Int, username: String, password: String, skipCertVerify: Boolean, bufferSize: Int, tcpNoDelay: Boolean, disableDtls: Boolean = false, mtu: Int = 1200, useNative: Boolean = true) {
+    private fun connect(profileName: String, serverIp: String, serverPort: Int, username: String, password: String, skipCertVerify: Boolean, bufferSize: Int, tcpNoDelay: Boolean, disableDtls: Boolean = false, mtu: Int = 1200, useNative: Boolean = true, openConnectGroup: String = "", openConnectGroupLabel: String = "") {
         usageSession=java.util.UUID.randomUUID().toString()
         rxBytes.set(0);txBytes.set(0)
         currentMtu = mtu
@@ -877,7 +890,7 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
             try {
                 when (currentProtocol) {
                     VpnProtocol.SSTP -> connectSstp(serverIp, serverPort, username, password, skipCertVerify, bufferSize, tcpNoDelay)
-                    VpnProtocol.OPENCONNECT -> connectOpenConnect(serverIp, serverPort, username, password, skipCertVerify, bufferSize, tcpNoDelay, disableDtls, mtu, useNative)
+                    VpnProtocol.OPENCONNECT -> connectOpenConnect(serverIp, serverPort, username, password, skipCertVerify, bufferSize, tcpNoDelay, disableDtls, mtu, useNative, openConnectGroup, openConnectGroupLabel)
                     VpnProtocol.VLESS, VpnProtocol.VMESS, VpnProtocol.TROJAN, VpnProtocol.SHADOWSOCKS, VpnProtocol.HYSTERIA2 -> {
                         if (v2rayProfile != null) {
                             connectV2Ray(v2rayProfile!!)
@@ -1018,12 +1031,20 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
             putExtra("message", "Establishing VPN Interface...")
         })
         try {
+            val excludeLan = currentBypassPrivateIps || (runtimeLan?.enabled == true)
             val builder = Builder()
                 .setSession("SecureVPN - $serverAddr")
                 .addAddress(privateIp, 24)
-                .addRoute("0.0.0.0", 0)
                 .setMtu(mtu) // Use server's MTU directly
                 .setBlocking(true) // Blocking mode forces read() to wait for data (0 latnecy)
+
+            if (excludeLan && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                VpnPrivateRouteExcluder.PUBLIC_IPV4_ROUTES.forEach { (addr, prefixLen) ->
+                    builder.addRoute(addr, prefixLen)
+                }
+            } else {
+                builder.addRoute("0.0.0.0", 0)
+            }
             
             val useServerDns = runtimeDns?.useLegacyServerDns == true
             val serverDnsAdded = if (useServerDns) {
@@ -1056,16 +1077,15 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
                 }
             }
 
-            // Exclude private IP ranges (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16) on Android 13+ if the LAN switch is enabled
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && currentBypassPrivateIps) {
-                listOf("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16").forEach { route ->
+            // Exclude private/LAN/hotspot IP ranges on Android 13+ when LAN bypass or LAN sharing is enabled
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && excludeLan) {
+                VpnPrivateRouteExcluder.PRIVATE_EXCLUDES.forEach { (addr, prefixLen) ->
                     try {
-                        val parts = route.split("/")
-                        val ipPrefix = android.net.IpPrefix(java.net.InetAddress.getByName(parts[0]), parts[1].toInt())
+                        val ipPrefix = android.net.IpPrefix(java.net.InetAddress.getByName(addr), prefixLen)
                         builder.excludeRoute(ipPrefix)
-                        Log.d(TAG, "Excluded private route: $route")
+                        Log.d(TAG, "Excluded private route: $addr/$prefixLen")
                     } catch (e: Exception) {
-                        Log.w(TAG, "Failed to exclude private route $route: ${e.message}")
+                        Log.w(TAG, "Failed to exclude private route $addr/$prefixLen: ${e.message}")
                     }
                 }
             }
@@ -1156,9 +1176,9 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
     
 
     
-    private suspend fun connectOpenConnect(serverIp: String, serverPort: Int, username: String, password: String, skipCertVerify: Boolean, bufferSize: Int, tcpNoDelay: Boolean, disableDtls: Boolean = false, mtu: Int = 1200, useNative: Boolean = true) {
+    private suspend fun connectOpenConnect(serverIp: String, serverPort: Int, username: String, password: String, skipCertVerify: Boolean, bufferSize: Int, tcpNoDelay: Boolean, disableDtls: Boolean = false, mtu: Int = 1200, useNative: Boolean = true, openConnectGroup: String = "", openConnectGroupLabel: String = "") {
         // Guard is now in onStartCommand. Just log entry.
-        Log.d(TAG, "Starting OpenConnect connection to $serverIp:$serverPort (Native: $useNative) with MTU $mtu")
+        Log.d(TAG, "Starting OpenConnect connection to $serverIp:$serverPort (Native: $useNative, Group: $openConnectGroup) with MTU $mtu")
         FileLogger.write("connectOpenConnect() entered")
         
         try {
@@ -1175,6 +1195,7 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
                 val profile = VpnProfile(id=currentProfileId ?: "openconnect", name=currentProfileName,
                     serverAddress=serverIp, port=serverPort, protocol=VpnProtocol.OPENCONNECT,
                     username=username, password=password, skipCertificateVerification=skipCertVerify,
+                    openConnectGroup=openConnectGroup, openConnectGroupLabel=openConnectGroupLabel,
                     disableDtls=disableDtls, mtu=mtu, bypassIranRoutes=currentBypassIran,
                     bypassPrivateIps=currentBypassPrivateIps)
                 v2rayProfile=profile
@@ -1191,7 +1212,8 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
                     bufferSize = bufferSize,
                     tcpNoDelay = tcpNoDelay,
                     disableDtls = disableDtls,
-                    requestedMtu = mtu
+                    requestedMtu = mtu,
+                    authGroup = openConnectGroup.ifBlank { openConnectGroupLabel }
                 )
                 this.openConnectEngine = engine
                 
@@ -1439,12 +1461,20 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
                         FileLogger.write("Sing-box requesting VPN interface: $address/$prefix, MTU=$mtu")
                         
                         try {
+                            val excludeLan = currentBypassPrivateIps || (runtimeLan?.enabled == true)
                             val builder = Builder()
                                 .setSession("RahaVPN - ${profile.serverAddress}")
                                 .addAddress(address, prefix)
-                                .addRoute("0.0.0.0", 0)
                                 .setMtu(mtu)
                                 .setBlocking(true)
+
+                            if (excludeLan && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                                VpnPrivateRouteExcluder.PUBLIC_IPV4_ROUTES.forEach { (routeAddr, routePrefix) ->
+                                    builder.addRoute(routeAddr, routePrefix)
+                                }
+                            } else {
+                                builder.addRoute("0.0.0.0", 0)
+                            }
 
                             // VpnService blocks families that have no addresses, routes or DNS.
                             ipv6Address?.let { (ip, prefixLength) ->
@@ -1471,16 +1501,15 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
                                 }
                             }
 
-                            // Exclude private IP ranges (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16) on Android 13+ if the LAN switch is enabled
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && currentBypassPrivateIps) {
-                                listOf("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16").forEach { route ->
+                            // Exclude private/LAN/hotspot IP ranges on Android 13+ when LAN bypass or LAN sharing is enabled
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && excludeLan) {
+                                VpnPrivateRouteExcluder.PRIVATE_EXCLUDES.forEach { (routeAddr, routePrefix) ->
                                     try {
-                                        val parts = route.split("/")
-                                        val ipPrefix = android.net.IpPrefix(java.net.InetAddress.getByName(parts[0]), parts[1].toInt())
+                                        val ipPrefix = android.net.IpPrefix(java.net.InetAddress.getByName(routeAddr), routePrefix)
                                         builder.excludeRoute(ipPrefix)
-                                        Log.d(TAG, "Excluded private route for sing-box: $route")
+                                        Log.d(TAG, "Excluded private route for sing-box: $routeAddr/$routePrefix")
                                     } catch (e: Exception) {
-                                        Log.w(TAG, "Failed to exclude private route $route: ${e.message}")
+                                        Log.w(TAG, "Failed to exclude private route $routeAddr/$routePrefix: ${e.message}")
                                     }
                                 }
                             }

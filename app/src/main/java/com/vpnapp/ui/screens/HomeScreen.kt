@@ -75,6 +75,8 @@ fun HomeScreen(
     onUsageHistory: () -> Unit = {},
     smartPreparing: Boolean = false,
     onCancelSmartConnection: () -> Unit = {},
+    fetchingOpenConnectGroups: Boolean = false,
+    onCancelOpenConnectGroup: () -> Unit = {},
     updateVersion: String? = null,
     onOpenUpdate: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -196,6 +198,13 @@ fun HomeScreen(
                         Text(displayProfile?.name ?: "Select a profile", style = MaterialTheme.typography.titleSmall,
                             color = CurrentTextPrimary, fontWeight = FontWeight.SemiBold,
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (displayProfile?.protocol == VpnProtocol.OPENCONNECT) {
+                            val groupText = displayProfile.openConnectGroupLabel.ifBlank { displayProfile.openConnectGroup }
+                            if (groupText.isNotBlank()) {
+                                Text(groupText, style = MaterialTheme.typography.labelSmall, color = CurrentAccent,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
                         val activeSubId = profiles.find { it.id == displayProfile?.id }?.subscriptionId
                             ?: displayProfile?.subscriptionId
                         subscriptions.find { it.id == activeSubId }?.let {
@@ -209,6 +218,11 @@ fun HomeScreen(
                     Text("Checking XHTTP modes...", color = CurrentTextSecondary,
                         style = MaterialTheme.typography.bodySmall)
                     TextButton(onClick = onCancelSmartConnection) { Text("Cancel Smart check") }
+                }
+                if (fetchingOpenConnectGroups) {
+                    Text("Loading OpenConnect groups...", color = CurrentTextSecondary,
+                        style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = onCancelOpenConnectGroup) { Text("Cancel") }
                 }
                 connectionInfo.errorMessage?.takeIf { connectionState == ConnectionState.ERROR }?.let {
                     Text(it, color = DisconnectedRed, style = MaterialTheme.typography.bodySmall, maxLines = 2)

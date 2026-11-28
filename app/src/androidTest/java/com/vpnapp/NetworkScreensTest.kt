@@ -19,6 +19,7 @@ class NetworkScreensTest {
     @Test fun lanSettingsAndSystemKillSwitchInstructionsAreReachable() {
         compose.setContent { VPNAppTheme { NetworkToolsScreen(false,false,false) {} } }
         compose.onNodeWithText("Share VPN over LAN").assertIsDisplayed()
+        compose.onNodeWithTag("lan_advanced_toggle").performScrollTo().performClick()
         compose.onNodeWithText("Proxy port · 1024–65535").assertExists()
         compose.onNodeWithText("Configure Android Kill Switch").performScrollTo().performClick()
         compose.onNodeWithText("Enable system protection").assertIsDisplayed()
@@ -38,8 +39,9 @@ class NetworkScreensTest {
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val original=LanShareSettings.read(context)
         try {
-            LanShareSettings.save(context, original.copy(enabled=false, protocol=LanProxyProtocol.HTTP))
+            LanShareSettings.save(context, original.copy(enabled=false, protocol=LanProxyProtocol.HTTP, socksAuthentication=true))
             compose.setContent { VPNAppTheme { NetworkToolsScreen(false,false,false) {} } }
+            compose.onNodeWithTag("lan_advanced_toggle").performScrollTo().performClick()
             compose.onNodeWithTag("lan_protocol_HTTP").assertIsSelected()
             compose.onNodeWithTag("lan_password").assertDoesNotExist()
             compose.onNodeWithTag("lan_protocol_SOCKS5").performClick()

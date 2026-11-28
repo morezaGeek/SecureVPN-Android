@@ -76,6 +76,7 @@ class LanSettingsRuntimeTest {
             compose.setContent {
                 VPNAppTheme { NetworkToolsScreen(alwaysOn = false, lockdown = false, connected = false, onBack = {}) }
             }
+            compose.onNodeWithTag("lan_advanced_toggle").performScrollTo().performClick()
             compose.onNodeWithTag("lan_port").performScrollTo().performTextReplacement(newPort.toString())
             compose.onNodeWithTag("lan_save").performScrollTo().performClick()
             compose.runOnIdle { assertEquals(newPort, LanShareSettings.read(context).port) }

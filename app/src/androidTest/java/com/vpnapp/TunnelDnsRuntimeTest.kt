@@ -95,7 +95,6 @@ class TunnelDnsRuntimeTest {
                 override fun usePlatformAutoDetectInterfaceControl(): Boolean = false
                 override fun usePlatformBridge(): Boolean = false
                 override fun usePlatformShell(): Boolean = false
-                override fun useProcFS(): Boolean = false
             }
 
 
@@ -222,7 +221,6 @@ class TunnelDnsRuntimeTest {
                 override fun usePlatformAutoDetectInterfaceControl(): Boolean = false
                 override fun usePlatformBridge(): Boolean = false
                 override fun usePlatformShell(): Boolean = false
-                override fun useProcFS(): Boolean = false
             }
 
 

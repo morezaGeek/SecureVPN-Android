@@ -261,4 +261,79 @@ class LanProxyServerTest {
         assertTrue(runCatching { settings.copy(username = "").validated() }.isFailure)
         assertTrue(runCatching { settings.copy(port = 80).validated() }.isFailure)
     }
+
+    @Test(timeout = 5000) fun mixedModeServesBothHttpConnectAndAnonymousSocks5OnSamePort() {
+        val mixed = settings.copy(
+            protocol = LanProxyProtocol.MIXED,
+            socksAuthentication = false,
+            username = "",
+            password = ""
+        )
+        Origin(::echo).use { origin1 ->
+            Origin(::echo).use { origin2 ->
+                server(mixed).use { proxy ->
+                    // HTTP CONNECT works on the same listener
+                    connect(proxy).use { client ->
+                        client.getOutputStream().write(
+                            "CONNECT vpn-test.invalid:${origin1.port} HTTP/1.1\r\nHost: vpn-test.invalid\r\n\r\n".toByteArray()
+                        )
+                        assertTrue(headers(client).startsWith("HTTP/1.1 200"))
+                        assertEcho(client)
+                    }
+                    // SOCKS5 (anonymous) works on the exact same listener
+                    connect(proxy).use { client ->
+                        client.getOutputStream().write(byteArrayOf(5, 1, 0))
+                        assertEquals(5, client.getInputStream().read())
+                        assertEquals(0, client.getInputStream().read())
+                        assertEquals(0, requestSocks(client, origin2.port, byteArrayOf(1, 127, 0, 0, 1)))
+                        assertEcho(client)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test(timeout = 5000) fun directConnectTargetBypassesAndroidNetworkResolver() {
+        val seenHost = AtomicReference<String>()
+        val mixed = settings.copy(protocol = LanProxyProtocol.MIXED, socksAuthentication = false, username = "", password = "")
+        Origin(::echo).use { origin ->
+            LanProxyServer(
+                settings = mixed,
+                createSocket = { error("Should not call createSocket when connectTarget is supplied") },
+                resolveHost = { error("Should not call resolveHost when connectTarget is supplied") },
+                listenAddress = InetSocketAddress(loopback, 0),
+                connectTarget = { host, port ->
+                    seenHost.set(host)
+                    Socket(loopback, port)
+                }
+            ).use { proxy ->
+                connect(proxy).use { client ->
+                    client.getOutputStream().write(
+                        "CONNECT direct-domain.test:${origin.port} HTTP/1.1\r\nHost: direct-domain.test\r\n\r\n".toByteArray()
+                    )
+                    assertTrue(headers(client).startsWith("HTTP/1.1 200"))
+                    assertEquals("direct-domain.test", seenHost.get())
+                    assertEcho(client)
+                }
+            }
+        }
+    }
+
+    @Test fun allowedLanPeerAcceptsPrivateHotspotCgnatAndIpv4MappedIpv6ButRejectsPublic() {
+        assertTrue(LanProxyServer.isAllowedLanPeer(InetAddress.getByName("127.0.0.1")))
+        assertTrue(LanProxyServer.isAllowedLanPeer(InetAddress.getByName("192.168.43.25")))
+        assertTrue(LanProxyServer.isAllowedLanPeer(InetAddress.getByName("10.0.0.5")))
+        assertTrue(LanProxyServer.isAllowedLanPeer(InetAddress.getByName("172.16.10.2")))
+        assertTrue(LanProxyServer.isAllowedLanPeer(InetAddress.getByName("169.254.12.34")))
+        assertTrue(LanProxyServer.isAllowedLanPeer(InetAddress.getByName("100.64.0.12")))
+        assertTrue(LanProxyServer.isAllowedLanPeer(InetAddress.getByName("fe80::1")))
+        assertTrue(LanProxyServer.isAllowedLanPeer(InetAddress.getByName("fd12:3456:789a::1")))
+        // IPv4-mapped IPv6 address for 192.168.1.20
+        val v4MappedLan = InetAddress.getByAddress(
+            byteArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff.toByte(), 0xff.toByte(), 192.toByte(), 168.toByte(), 1, 20)
+        )
+        assertTrue(LanProxyServer.isAllowedLanPeer(v4MappedLan))
+        assertFalse(LanProxyServer.isAllowedLanPeer(InetAddress.getByName("8.8.8.8")))
+        assertFalse(LanProxyServer.isAllowedLanPeer(InetAddress.getByName("1.1.1.1")))
+    }
 }

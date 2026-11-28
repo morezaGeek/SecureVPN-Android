@@ -37,5 +37,7 @@ object ProfileConnectionExtras {
         putExtra("hysteria_obfs_password", profile.hysteriaObfsPassword)
         putExtra(VpnConnectionService.EXTRA_DISABLE_DTLS, profile.disableDtls)
         putExtra(VpnConnectionService.EXTRA_USE_NATIVE, profile.useNative)
+        putExtra(VpnConnectionService.EXTRA_OPENCONNECT_GROUP, profile.openConnectGroup)
+        putExtra(VpnConnectionService.EXTRA_OPENCONNECT_GROUP_LABEL, profile.openConnectGroupLabel)
     }
 }

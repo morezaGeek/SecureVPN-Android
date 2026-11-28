@@ -24,7 +24,8 @@ class OpenConnectEngine(
     private val bufferSize: Int = 2 * 1024 * 1024,
     private val tcpNoDelay: Boolean = true,
     private val disableDtls: Boolean = false,
-    private val requestedMtu: Int = 1400
+    private val requestedMtu: Int = 1400,
+    private val authGroup: String = ""
 ) {
 
     interface OpenConnectCallback {
@@ -626,11 +627,17 @@ class OpenConnectEngine(
             nextBody = ""
             
             // Find inputs
-            if (body.contains("name=\"username\"")) {
-                nextBody += "username=${java.net.URLEncoder.encode(username, "UTF-8")}"
-            } else if (body.contains("name=\"password\"")) {
-                nextBody += "password=${java.net.URLEncoder.encode(password, "UTF-8")}"
+            val parts = mutableListOf<String>()
+            if (body.contains("name=\"group_list\"") && authGroup.isNotBlank()) {
+                parts.add("group_list=${java.net.URLEncoder.encode(authGroup, "UTF-8")}")
             }
+            if (body.contains("name=\"username\"")) {
+                parts.add("username=${java.net.URLEncoder.encode(username, "UTF-8")}")
+            }
+            if (body.contains("name=\"password\"")) {
+                parts.add("password=${java.net.URLEncoder.encode(password, "UTF-8")}")
+            }
+            nextBody = parts.joinToString("&")
             
             // Add hidden inputs often required? logic: if empty body, break?
             if (nextBody.isEmpty()) {
