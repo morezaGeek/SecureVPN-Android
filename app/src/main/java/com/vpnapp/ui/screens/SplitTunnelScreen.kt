@@ -47,10 +47,15 @@ fun SplitTunnelScreen(
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             val pm = context.packageManager
-            // Get all apps that have a launcher activity (visible in app drawer)
-            val launchIntent = android.content.Intent(android.content.Intent.ACTION_MAIN, null)
-            launchIntent.addCategory(android.content.Intent.CATEGORY_LAUNCHER)
-            val apps = pm.queryIntentActivities(launchIntent, 0)
+
+            // Get all apps that have a mobile or TV launcher activity (visible in app drawer)
+
+            val apps = com.vpnapp.ui.tv.TvSupport.launcherCategories()
+                .flatMap { category ->
+                    val launchIntent = android.content.Intent(android.content.Intent.ACTION_MAIN, null)
+                    launchIntent.addCategory(category)
+                    pm.queryIntentActivities(launchIntent, 0)
+                }
                 .mapNotNull { it.activityInfo?.applicationInfo }
                 .distinctBy { it.packageName }
                 .filter { appInfo -> appInfo.packageName != context.packageName }

@@ -2,6 +2,7 @@ package com.vpnapp.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
@@ -18,6 +19,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -41,12 +47,16 @@ fun ProfileCard(
     modifier: Modifier = Modifier,
     isActionTarget: Boolean = false,
     isTestingLatency: Boolean = false,
-    isLatencyQueued: Boolean = false
+    isLatencyQueued: Boolean = false,
+    showActionsButton: Boolean = false
 ) {
     val dark = isAppInDarkTheme()
     val ink = if (dark) Color.White else Color.Black
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
     val borderColor by animateColorAsState(
         targetValue = when {
+            focused -> if (dark) Color.White else CurrentAccent
             isActionTarget -> ink
             isSelected && connectionState == ConnectionState.CONNECTED -> StatusConnected
             isSelected && connectionState == ConnectionState.CONNECTING -> StatusConnecting
@@ -55,6 +65,12 @@ fun ProfileCard(
         },
         label = "profileBorder"
     )
+    val surfaceColor = when {
+        focused && dark -> Color(0xFF182226)
+        focused -> Color(0xFFEAF4F4)
+        dark -> Color.Black
+        else -> Color.White
+    }
     val mono = FontFamily.Monospace
     val protocolText = when (profile.protocol) {
         VpnProtocol.VLESS, VpnProtocol.VMESS, VpnProtocol.TROJAN -> {
@@ -89,68 +105,90 @@ fun ProfileCard(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RectangleShape,
-        color = if (dark) Color.Black else Color.White,
-        border = BorderStroke(if (isActionTarget || isSelected) 2.dp else 1.dp, borderColor)
+        color = surfaceColor,
+        border = BorderStroke(if (focused) 3.dp else if (isActionTarget || isSelected) 2.dp else 1.dp, borderColor)
     ) {
         Row(
-            modifier = Modifier
-                .semantics { selected = isSelected }
-                .combinedClickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = LocalIndication.current,
-                    role = Role.Button,
-                    onClickLabel = "Select profile",
-                    onLongClickLabel = "Show profile actions",
-                    onClick = onSelect,
-                    onLongClick = onShowActions
-                )
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.Top
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = profile.name,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontFamily = mono,
-                    fontWeight = FontWeight.SemiBold,
-                    color = ink,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "${profile.serverAddress}:${profile.port}",
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = mono,
-                    color = ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = protocolText,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = mono,
-                    color = ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (latencyLabel != null) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (isTestingLatency) {
-                        CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = ink)
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { selected = isSelected }
+                    .onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyUp && (event.key == Key.Menu || event.key == Key.Info)) {
+                            onShowActions()
+                            true
+                        } else {
+                            false
+                        }
                     }
+                    .combinedClickable(
+                        interactionSource = interactionSource,
+                        indication = LocalIndication.current,
+                        role = Role.Button,
+                        onClickLabel = "Select profile",
+                        onLongClickLabel = "Show profile actions",
+                        onClick = onSelect,
+                        onLongClick = onShowActions
+                    )
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        latencyLabel,
-                        style = MaterialTheme.typography.labelSmall,
+                        text = profile.name,
+                        style = MaterialTheme.typography.titleSmall,
                         fontFamily = mono,
                         fontWeight = FontWeight.SemiBold,
-                        color = latencyColor,
-                        maxLines = 1
+                        color = ink,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${profile.serverAddress}:${profile.port}",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = mono,
+                        color = ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = protocolText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = mono,
+                        color = ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (latencyLabel != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (isTestingLatency) {
+                            CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = ink)
+                        }
+                        Text(
+                            latencyLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = mono,
+                            fontWeight = FontWeight.SemiBold,
+                            color = latencyColor,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+            if (showActionsButton) {
+                IconButton(onClick = onShowActions) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = "Profile actions for ${profile.name}",
+                        tint = ink
                     )
                 }
             }

@@ -31,7 +31,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -62,6 +64,7 @@ import com.vpnapp.data.VpnProfile
 import com.vpnapp.data.VpnProtocol
 import com.vpnapp.ui.screens.*
 import com.vpnapp.ui.theme.VPNAppTheme
+import com.vpnapp.ui.tv.tvOverscanPadding
 import com.vpnapp.update.DailyUpdateCheck
 import com.vpnapp.viewmodel.VpnViewModel
 import com.vpnapp.vpn.VpnConnectionService
@@ -106,8 +109,11 @@ class MainActivity : ComponentActivity() {
         }
         enableEdgeToEdge()
         
-        // Request notification permission for Android 13+
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+        // Request notification permission for Android 13+ on non-TV devices if not yet granted
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+            !com.vpnapp.ui.tv.TvSupport.isTelevisionDevice(this) &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 100)
         }
         
@@ -123,6 +129,8 @@ class MainActivity : ComponentActivity() {
 fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
     val navController = rememberNavController()
     val context = LocalContext.current
+    val isTv = com.vpnapp.ui.tv.rememberIsTv()
+    val hasCamera = com.vpnapp.ui.tv.rememberHasCamera()
     var updateVersion by remember { mutableStateOf(if (BuildConfig.GITHUB_UPDATES) DailyUpdateCheck.availableVersion(context) else null) }
     if (BuildConfig.GITHUB_UPDATES) {
         DisposableEffect(context) {
@@ -178,6 +186,8 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
     var importFromClipboard by remember { mutableStateOf(false) }
     
     var pendingImport by rememberSaveable { mutableStateOf<String?>(null) }
+    var showManualLinkImportDialog by rememberSaveable { mutableStateOf(false) }
+    var manualLinkInput by rememberSaveable { mutableStateOf("") }
     var sharePayload by remember { mutableStateOf<LinkSharePayload?>(null) }
     var showCameraPermissionHelp by remember { mutableStateOf(false) }
     fun previewImport(text: String) {
@@ -378,10 +388,17 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
         }
     }
     
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(com.vpnapp.ui.theme.CurrentBackground)
+    ) {
     NavHost(
         navController = navController,
         startDestination = "home",
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .tvOverscanPadding(isTv),
         enterTransition = { fadeIn(tween(180)) },
         exitTransition = { fadeOut(tween(120)) },
         popEnterTransition = { fadeIn(tween(180)) },
@@ -537,6 +554,7 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
                 onNavigateBack = { navController.popBackStack() }
             )
         }
+    }
     }
     
     LaunchedEffect(subscriptionImport.imported) {
@@ -740,13 +758,26 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
                     modifier = Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Button(onClick = ::scanQr, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Default.QrCodeScanner, contentDescription = null)
-                        Spacer(Modifier.width(8.dp)); Text("Scan QR")
+                    if (hasCamera) {
+                        Button(onClick = ::scanQr, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Default.QrCodeScanner, contentDescription = null)
+                            Spacer(Modifier.width(8.dp)); Text("Scan QR")
+                        }
                     }
                     OutlinedButton(onClick = ::importClipboard, modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Default.ContentPaste, contentDescription = null)
                         Spacer(Modifier.width(8.dp)); Text("Import from Clipboard")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            showAddProfileDialog = false
+                            manualLinkInput = ""
+                            showManualLinkImportDialog = true
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Link, contentDescription = null)
+                        Spacer(Modifier.width(8.dp)); Text("Paste / Enter Link")
                     }
                     // OpenConnect
                     OutlinedButton(
@@ -841,9 +872,22 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
                         Text("Import from Clipboard")
                     }
                     
-                    OutlinedButton(onClick = ::scanQr, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Default.QrCodeScanner, contentDescription = null)
-                        Spacer(Modifier.width(8.dp)); Text("Scan QR")
+                    if (hasCamera) {
+                        OutlinedButton(onClick = ::scanQr, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Default.QrCodeScanner, contentDescription = null)
+                            Spacer(Modifier.width(8.dp)); Text("Scan QR")
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            showV2rayOptionsDialog = false
+                            manualLinkInput = ""
+                            showManualLinkImportDialog = true
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Link, contentDescription = null)
+                        Spacer(Modifier.width(8.dp)); Text("Paste / Enter Link")
                     }
                     // Add Manually
                     OutlinedButton(
@@ -868,6 +912,54 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
             confirmButton = {},
             dismissButton = {
                 TextButton(onClick = { showV2rayOptionsDialog = false }) {
+                    Text("Cancel", color = com.vpnapp.ui.theme.TextSecondary)
+                }
+            },
+            containerColor = com.vpnapp.ui.theme.DarkCard,
+            shape = RoundedCornerShape(16.dp)
+        )
+    }
+
+    if (showManualLinkImportDialog) {
+        AlertDialog(
+            onDismissRequest = { showManualLinkImportDialog = false },
+            title = {
+                Text(
+                    "Import VPN Link or Subscription",
+                    color = com.vpnapp.ui.theme.TextPrimary
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Enter or paste a vless://, vmess://, trojan://, ss://, hysteria2:// link or https:// subscription URL.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = com.vpnapp.ui.theme.TextSecondary
+                    )
+                    OutlinedTextField(
+                        value = manualLinkInput,
+                        onValueChange = { manualLinkInput = it },
+                        placeholder = { Text("vless://... or https://...") },
+                        modifier = Modifier.fillMaxWidth(),
+                        maxLines = 4
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = manualLinkInput.isNotBlank(),
+                    onClick = {
+                        val candidate = manualLinkInput
+                        showManualLinkImportDialog = false
+                        manualLinkInput = ""
+                        previewImport(candidate)
+                    }
+                ) {
+                    Text("Continue")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showManualLinkImportDialog = false }) {
                     Text("Cancel", color = com.vpnapp.ui.theme.TextSecondary)
                 }
             },

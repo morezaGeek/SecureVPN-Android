@@ -25,6 +25,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
@@ -36,6 +38,8 @@ import androidx.compose.ui.semantics.semantics
 import com.vpnapp.data.*
 import com.vpnapp.ui.components.*
 import com.vpnapp.ui.theme.*
+import com.vpnapp.ui.tv.rememberHasCamera
+import com.vpnapp.ui.tv.rememberIsTv
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -104,17 +108,385 @@ fun HomeScreen(
     
     // Extract connection state ONCE to prevent full object comparison triggering recomposition
     val connectionState = connectionInfo.state
+    val isTv = rememberIsTv()
+    val hasCamera = rememberHasCamera()
+    val connectFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(isTv) {
+        if (isTv) {
+            runCatching { connectFocusRequester.requestFocus() }
+        }
+    }
     
     // Show logs when connecting or connected
     val showInlineLogs = connectionState == ConnectionState.CONNECTING ||
                          connectionState == ConnectionState.CONNECTED ||
                          connectionState == ConnectionState.DISCONNECTING
+    val connected = connectionState == ConnectionState.CONNECTED
+    val activeProfile = connectionInfo.profile.takeIf {
+        connectionState in listOf(ConnectionState.CONNECTED, ConnectionState.CONNECTING, ConnectionState.DISCONNECTING)
+    }
+    val displayProfile = activeProfile ?: selectedProfile
+    val filteredProfiles = remember(profiles, selectedSubscriptionFilter, profileSort) {
+        profileSort.apply(
+            if (selectedSubscriptionFilter == null) profiles
+            else profiles.filter { it.subscriptionId == selectedSubscriptionFilter }
+        )
+    }
     
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(CurrentBackground)
     ) {
+        if (isTv) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(24.dp)
+            ) {
+                // Left TV Control Pane: Brand, Connect button, Status, IP, Quick Nav
+                Column(
+                    modifier = Modifier
+                        .weight(0.39f)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                "SecureVPN",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = CurrentTextPrimary
+                            )
+                            Text(
+                                "v${BuildConfig.VERSION_NAME}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CurrentTextSecondary
+                            )
+                        }
+                        if (updateVersion != null) {
+                            OutlinedButton(
+                                onClick = onOpenUpdate,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("v$updateVersion", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+
+                    ConnectionButton(
+                        connectionState = connectionState,
+                        onClick = onToggleConnection,
+                        enabled = selectedProfile != null || connected,
+                        modifier = Modifier
+                            .size(132.dp)
+                            .focusRequester(connectFocusRequester)
+                    )
+
+                    ConnectionStatusIndicator(connectionState = connectionState, compact = true)
+
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            if (connected) "Connected to" else "Selected profile",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CurrentTextSecondary
+                        )
+                        Text(
+                            displayProfile?.name ?: "Select a profile",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = CurrentTextPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (displayProfile?.protocol == VpnProtocol.OPENCONNECT) {
+                            val groupText = displayProfile.openConnectGroupLabel.ifBlank { displayProfile.openConnectGroup }
+                            if (groupText.isNotBlank()) {
+                                Text(groupText, style = MaterialTheme.typography.labelSmall, color = CurrentAccent,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        val activeSubId = profiles.find { it.id == displayProfile?.id }?.subscriptionId
+                            ?: displayProfile?.subscriptionId
+                        subscriptions.find { it.id == activeSubId }?.let {
+                            Text(it.name, style = MaterialTheme.typography.labelSmall, color = CurrentAccent,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (connected) ConnectionTimer(connectedTime = connectionInfo.stats.connectedTime)
+                    }
+
+                    if (smartPreparing) {
+                        Text("Checking XHTTP modes...", color = CurrentTextSecondary, style = MaterialTheme.typography.bodySmall)
+                        TextButton(onClick = onCancelSmartConnection) { Text("Cancel Smart check") }
+                    }
+                    if (fetchingOpenConnectGroups) {
+                        Text("Loading OpenConnect groups...", color = CurrentTextSecondary, style = MaterialTheme.typography.bodySmall)
+                        TextButton(onClick = onCancelOpenConnectGroup) { Text("Cancel") }
+                    }
+                    connectionInfo.errorMessage?.takeIf { connectionState == ConnectionState.ERROR }?.let {
+                        Text(it, color = DisconnectedRed, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                    }
+
+                    IpAddressDisplay(
+                        publicIp = if (connected) connectionInfo.stats.publicIp else "",
+                        originalIp = connectionInfo.stats.originalIp,
+                        localAddresses = localAddresses,
+                        countryCode = if (connected) connectionInfo.stats.countryCode else "",
+                        mtu = if (connected) connectionInfo.stats.mtu else 0,
+                        ping = if (connected) connectionInfo.stats.ping else 0,
+                        connected = connected,
+                        onPingClick = onTestCurrentLatency
+                    )
+                    if (connected) {
+                        CompactTrafficRow(stats = connectionInfo.stats)
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onNavigateToSettings,
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                        ) {
+                            Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Settings", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = onNavigateToLogs,
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                        ) {
+                            Icon(Icons.Default.Article, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Logs", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = onUsageHistory,
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                        ) {
+                            Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Usage", maxLines = 1)
+                        }
+                    }
+                }
+
+                // Right TV Content Pane: Subscriptions + Profiles List + Profile Actions
+                Column(
+                    modifier = Modifier
+                        .weight(0.61f)
+                        .fillMaxHeight()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Subscriptions",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = CurrentTextPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = onRefreshAllSubscriptions, enabled = refreshingSubscriptions.isEmpty()) {
+                                if (refreshingSubscriptions.isNotEmpty()) {
+                                    CircularProgressIndicator(Modifier.size(18.dp), color = CurrentAccent, strokeWidth = 2.dp)
+                                } else Icon(Icons.Default.Refresh, contentDescription = "Refresh subscriptions", tint = CurrentAccent)
+                            }
+                            TextButton(onClick = {
+                                subUrlInput = ""
+                                subNameInput = ""
+                                showAddSubDialog = true
+                            }) {
+                                Icon(Icons.Default.Add, contentDescription = null, tint = CurrentAccent, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Add Sub", color = CurrentAccent, fontWeight = FontWeight.Medium)
+                            }
+                        }
+                    }
+
+                    androidx.compose.foundation.lazy.LazyRow(
+                        state = subscriptionListState,
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        item {
+                            FilterChip(
+                                selected = selectedSubscriptionFilter == null,
+                                onClick = { onSelectSubscription(null) },
+                                label = { Text("All") },
+                                shape = RoundedCornerShape(16.dp),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = CurrentAccent,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                )
+                            )
+                        }
+                        items(subscriptions, key = { it.id }) { sub ->
+                            FilterChip(
+                                selected = selectedSubscriptionFilter == sub.id,
+                                onClick = { onSelectSubscription(sub.id) },
+                                label = { Text(sub.name) },
+                                shape = RoundedCornerShape(16.dp),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = CurrentAccent,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                    selectedTrailingIconColor = MaterialTheme.colorScheme.onPrimary
+                                ),
+                                trailingIcon = {
+                                    IconButton(
+                                        onClick = {
+                                            subUrlInput = sub.url
+                                            subNameInput = sub.name
+                                            showEditSubDialog = sub
+                                        },
+                                        modifier = Modifier.size(20.dp)
+                                    ) {
+                                        Icon(Icons.Default.Edit, contentDescription = "Edit", modifier = Modifier.size(14.dp))
+                                    }
+                                }
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "VPN Profiles (${filteredProfiles.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = CurrentTextPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box {
+                                IconButton(onClick = { showSortMenu = true }) {
+                                    Icon(Icons.Default.Sort, contentDescription = "Sort profiles", tint = CurrentAccent)
+                                }
+                                DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
+                                    ProfileSort.entries.forEach { sort ->
+                                        DropdownMenuItem(
+                                            text = { Text(sort.label) },
+                                            onClick = { onProfileSort(sort); showSortMenu = false },
+                                            trailingIcon = { if (sort == profileSort) Icon(Icons.Default.Check, "Selected") }
+                                        )
+                                    }
+                                }
+                            }
+                            TextButton(
+                                onClick = if (latencyTestState.isRunning) onStopLatency else onMeasureLatency,
+                                modifier = Modifier.semantics {
+                                    contentDescription = if (latencyTestState.isRunning) "Stop ping tests" else "Start ping tests"
+                                },
+                                enabled = latencyTestState.isRunning || connectionState !in listOf(ConnectionState.CONNECTING, ConnectionState.DISCONNECTING)
+                            ) {
+                                if (latencyTestState.isRunning) CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp), color = ConnectedGreen, strokeWidth = 2.dp)
+                                else Icon(Icons.Default.NetworkCheck, contentDescription = null, tint = ConnectedGreen, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = if (latencyTestState.isRunning) "${latencyTestState.completed}/${latencyTestState.total}" else "Ping",
+                                    color = ConnectedGreen,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                            TextButton(onClick = onAddProfile) {
+                                Icon(Icons.Default.Add, contentDescription = null, tint = CurrentAccent, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Add", color = CurrentAccent, fontWeight = FontWeight.Medium)
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    if (profiles.isEmpty()) {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(24.dp),
+                            colors = CardDefaults.cardColors(containerColor = CurrentCard)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(Icons.Default.AddCircleOutline, contentDescription = null, tint = CurrentTextMuted, modifier = Modifier.size(44.dp))
+                                Text("No profiles yet", style = MaterialTheme.typography.titleMedium, color = CurrentTextSecondary)
+                                Text("Add a VPN profile or subscription to get started", style = MaterialTheme.typography.bodyMedium, color = CurrentTextMuted)
+                                Button(
+                                    onClick = onAddProfile,
+                                    colors = ButtonDefaults.buttonColors(containerColor = CurrentAccent),
+                                    shape = RoundedCornerShape(20.dp)
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Add Profile", color = DarkBackground)
+                                }
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(bottom = 12.dp)
+                        ) {
+                            items(filteredProfiles, key = { it.id }) { profile ->
+                                ProfileCard(
+                                    profile = profile,
+                                    isTestingLatency = profile.id in latencyTestState.activeIds,
+                                    isLatencyQueued = profile.id in latencyTestState.pendingIds,
+                                    isSelected = profile.id == selectedProfile?.id,
+                                    isActionTarget = profile.id == actionProfile?.id,
+                                    connectionState = connectionState,
+                                    showActionsButton = true,
+                                    onSelect = {
+                                        actionProfileId = null
+                                        onSelectProfile(profile)
+                                    },
+                                    onShowActions = { actionProfileId = profile.id }
+                                )
+                            }
+                        }
+                    }
+
+                    actionProfile?.let { profile ->
+                        ProfileActionsBar(
+                            profileName = profile.name,
+                            onDismiss = { actionProfileId = null },
+                            onEdit = { actionProfileId = null; onEditProfile(profile) },
+                            onShare = { actionProfileId = null; onShareProfile(profile) },
+                            onDelete = { actionProfileId = null; showDeleteDialog = profile }
+                        )
+                    }
+                }
+            }
+        } else {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -502,7 +874,7 @@ fun HomeScreen(
                 )
             }
         }
-        
+        }
     }
 
     // Delete confirmation dialog
@@ -564,10 +936,12 @@ fun HomeScreen(
                         colors = textFieldColors(),
                         singleLine = true
                     )
-                    OutlinedButton(onClick = { showAddSubDialog = false; onScanQr() },
-                        modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Default.QrCodeScanner, contentDescription = null)
-                        Spacer(Modifier.width(8.dp)); Text("Scan QR")
+                    if (hasCamera) {
+                        OutlinedButton(onClick = { showAddSubDialog = false; onScanQr() },
+                            modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Default.QrCodeScanner, contentDescription = null)
+                            Spacer(Modifier.width(8.dp)); Text("Scan QR")
+                        }
                     }
                 }
             },
