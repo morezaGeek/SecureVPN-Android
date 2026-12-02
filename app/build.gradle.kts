@@ -28,8 +28,8 @@ android {
         applicationId = if (previewBuild) "com.rahanetmci.securevpn.preview" else "com.rahanetmci.securevpn"
         minSdk = 26
         targetSdk = 36
-        versionCode = 21
-        versionName = "1.1.16" + when {
+        versionCode = 22
+        versionName = "1.1.17" + when {
             previewBuild && connectedCpuLock -> "-test-cpu-lock"
             previewBuild -> "-test"
             else -> ""

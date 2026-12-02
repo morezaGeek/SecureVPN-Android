@@ -1,7 +1,12 @@
 package com.vpnapp.ui.screens
 
 import android.content.Intent
+import android.net.Uri
+import android.os.PowerManager
 import android.provider.Settings
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.foundation.background
 import com.vpnapp.ui.components.appClickable
 import androidx.compose.foundation.layout.*
@@ -62,6 +67,25 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var batteryUnrestricted by remember {
+        mutableStateOf(
+            runCatching {
+                context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) == true
+            }.getOrDefault(false)
+        )
+    }
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                batteryUnrestricted = runCatching {
+                    context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) == true
+                }.getOrDefault(false)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var notifications by remember { mutableStateOf(true) }
     var dnsDraft by remember(tunnelDnsUrl) { mutableStateOf(tunnelDnsUrl) }
     var dnsError by remember { mutableStateOf<String?>(null) }
@@ -119,6 +143,30 @@ fun SettingsScreen(
                     subtitle = "Enable in system settings for best protection",
                     icon = Icons.Default.Shield,
                     onClick = onNetworkTools
+                )
+
+                Divider(color = CurrentSurfaceVariant)
+
+                // Background Battery Usage - Play-safe system settings shortcut
+                SettingsItem(
+                    title = "Background Battery Usage",
+                    subtitle = if (batteryUnrestricted)
+                        "Unrestricted · Recommended for stable screen-off VPN"
+                    else
+                        "Optimized · Tap to set Unrestricted so VPN stays stable when screen is off",
+                    icon = Icons.Default.BatteryChargingFull,
+                    onClick = {
+                        val opened = runCatching {
+                            context.startActivity(
+                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                            )
+                        }.isSuccess
+                        if (!opened) {
+                            runCatching {
+                                context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                            }
+                        }
+                    }
                 )
                 
                 Divider(color = CurrentSurfaceVariant)

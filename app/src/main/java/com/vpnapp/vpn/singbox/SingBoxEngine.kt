@@ -77,6 +77,7 @@ class SingBoxEngine(
     
     // Store the interface update listener for sing-box to know about network changes
     @Volatile private var interfaceListener: InterfaceUpdateListener? = null
+    @Volatile private var activeInterfaceFilter: InterfaceUpdateFilter? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     /**
@@ -129,6 +130,10 @@ class SingBoxEngine(
             // Then start or reload the service with the config
             val overrideOptions = OverrideOptions()
             commandServer?.startOrReloadService(config, overrideOptions)
+            runCatching {
+                val pm = context.getSystemService(android.os.PowerManager::class.java)
+                commandServer?.recordScreenState(pm?.isInteractive != false)
+            }
             ProbeEndpoint.active = probe
             startTrafficClient()
             
@@ -186,6 +191,7 @@ class SingBoxEngine(
             networkCallback = null
         }
         interfaceListener = null
+        activeInterfaceFilter = null
 
         // The service calls this on its IO scope and waits before announcing DISCONNECTED.
         runCatching { trafficClient?.disconnect() };trafficClient=null
@@ -236,6 +242,65 @@ class SingBoxEngine(
     }
 
     fun isRunning(): Boolean = isRunning.get()
+
+    fun onScreenStateChanged(screenOn: Boolean) {
+        if (!isRunning.get()) return
+        runCatching { commandServer?.recordScreenState(screenOn) }
+            .onFailure { Log.w(TAG, "recordScreenState($screenOn) failed: ${it.message}") }
+    }
+
+    fun onDevicePaused() {
+        if (!isRunning.get()) return
+        runCatching {
+            commandServer?.pause()
+            Log.i(TAG, "Device entered Doze; paused core timers and closed idle connections")
+        }.onFailure { Log.w(TAG, "pause() failed: ${it.message}") }
+    }
+
+    fun wakeOnly() {
+        if (!isRunning.get()) return
+        runCatching { commandServer?.wakeNow() }
+            .onFailure { Log.w(TAG, "wakeNow() failed: ${it.message}") }
+    }
+
+    /**
+     * Immediately flushes stale half-open sockets and rebinds endpoints after screen-off / Doze
+     * sleep without tearing down the TUN interface or disconnecting the VPN.
+     */
+    fun recoverAfterWake(reason: String) {
+        if (!isRunning.get()) return
+        val server = commandServer ?: return
+        Log.i(TAG, "Recovering tunnel connections after sleep ($reason)")
+        FileLogger.write("Recovering tunnel connections after sleep ($reason)")
+        callback.onLog("Refreshing tunnel connections after sleep ($reason)...")
+        runCatching { server.wake() }.onFailure { Log.w(TAG, "wake() failed: ${it.message}") }
+        runCatching { server.wakeNow() }.onFailure { Log.w(TAG, "wakeNow() failed: ${it.message}") }
+        runCatching { server.rebindStaleEndpoints() }.onFailure { Log.w(TAG, "rebindStaleEndpoints() failed: ${it.message}") }
+        runCatching {
+            if (server.ready()) {
+                server.resetNetwork()
+            }
+        }.onFailure { Log.w(TAG, "resetNetwork() failed: ${it.message}") }
+        refreshDefaultInterface()
+    }
+
+    fun refreshDefaultInterface() {
+        val listener = interfaceListener ?: return
+        val updates = activeInterfaceFilter ?: return
+        if (!isRunning.get()) return
+        runCatching {
+            val updated = getDefaultInterfaceInfo()
+            val expensive = isNetworkMetered()
+            val next = PhysicalInterfaceState(updated.name, updated.index, updated.networkHandle, expensive, updated.addresses)
+            synchronized(updates) {
+                val reset = updates.needsReset(next)
+                if (interfaceListener === listener && updates.changed(next)) {
+                    if (reset) listener.updateDefaultInterface("", -1, false, false)
+                    listener.updateDefaultInterface(updated.name, updated.index, expensive, false)
+                }
+            }
+        }.onFailure { Log.w(TAG, "refreshDefaultInterface() failed: ${it.message}") }
+    }
 
     // =========================================================================
     // CommandServerHandler Implementation
@@ -328,6 +393,7 @@ class SingBoxEngine(
             networkCallback = null
         }
         interfaceListener = null
+        activeInterfaceFilter = null
     }
 
     override fun closeNeighborMonitor(listener: NeighborUpdateListener?) {
@@ -619,6 +685,7 @@ class SingBoxEngine(
                 val info = getDefaultInterfaceInfo()
                 val isExpensive = isNetworkMetered()
                 val updates = InterfaceUpdateFilter()
+                activeInterfaceFilter = updates
                 updates.changed(PhysicalInterfaceState(info.name, info.index, info.networkHandle, isExpensive, info.addresses))
                 Log.i(TAG, "Notifying sing-box default interface: ${info.name} (index=${info.index}, expensive=$isExpensive)")
                 listener.updateDefaultInterface(info.name, info.index, isExpensive, false)

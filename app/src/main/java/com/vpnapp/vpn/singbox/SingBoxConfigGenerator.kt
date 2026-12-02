@@ -203,7 +203,7 @@ object SingBoxConfigGenerator {
                     .takeIf { it.isNotEmpty() }?.let { put("auth_group", it) }
                 put("flavor", "anyconnect"); put("no_udp", profile.disableDtls)
                 put("ipv6_disabled", !preferIpv6)
-                put("mtu", profile.mtu); put("dpd_interval", "20s"); put("reconnect_timeout", "60s")
+                put("mtu", profile.mtu); put("dpd_interval", "20s"); put("reconnect_timeout", "300s")
                 put("tcp_keep_alive_enabled", true)
                 put("tls", JSONObject().put("insecure", profile.skipCertificateVerification)
                     .put("server_name", originalDomain.ifEmpty { profile.serverAddress }))
@@ -334,6 +334,8 @@ object SingBoxConfigGenerator {
                     put("server", profile.serverAddress)
                     put("server_port", profile.port)
                     put("uuid", profile.v2rayUuid)
+                    put("tcp_keep_alive", "30s")
+                    put("tcp_keep_alive_interval", "15s")
                     profile.vlessEncryption.trim().takeIf { it.isNotEmpty() && it != "none" }?.let {
                         put("encryption", it)
                     }
@@ -364,6 +366,8 @@ object SingBoxConfigGenerator {
                     put("alter_id", profile.v2rayAlterId)
                     put("security", profile.v2raySecurity.ifEmpty { "auto" })
                     put("packet_encoding", "xudp")
+                    put("tcp_keep_alive", "30s")
+                    put("tcp_keep_alive_interval", "15s")
 
                     if (profile.v2rayTls == "tls") {
                         put("tls", buildTls(profile))
@@ -376,6 +380,8 @@ object SingBoxConfigGenerator {
                     put("server", profile.serverAddress)
                     put("server_port", profile.port)
                     put("password", profile.password)
+                    put("tcp_keep_alive", "30s")
+                    put("tcp_keep_alive_interval", "15s")
                     put("tls", buildTls(profile))
                     buildTransport(profile)?.let { put("transport", it) }
                 }
@@ -386,6 +392,8 @@ object SingBoxConfigGenerator {
                     put("server_port", profile.port)
                     put("method", profile.username) // Method is stored in username field
                     put("password", profile.password)
+                    put("tcp_keep_alive", "30s")
+                    put("tcp_keep_alive_interval", "15s")
                 }
 
                 else -> throw IllegalArgumentException("Unsupported protocol: ${profile.protocol}")
@@ -549,6 +557,8 @@ object SingBoxConfigGenerator {
             "grpc" -> JSONObject().apply {
                 put("type", "grpc")
                 put("service_name", profile.v2rayPath)
+                put("idle_timeout", "15s")
+                put("ping_timeout", "10s")
             }
             "http", "h2" -> JSONObject().apply {
                 put("type", "http")
@@ -556,6 +566,8 @@ object SingBoxConfigGenerator {
                 if (profile.v2rayHost.isNotEmpty()) {
                     put("host", JSONArray().put(profile.v2rayHost))
                 }
+                put("idle_timeout", "15s")
+                put("ping_timeout", "10s")
             }
             "tcp", "" -> null // TCP doesn't need transport config
             else -> null

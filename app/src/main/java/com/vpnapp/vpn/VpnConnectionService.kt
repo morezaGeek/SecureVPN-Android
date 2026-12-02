@@ -169,6 +169,89 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
     // Wake locks to prevent disconnect when screen is off
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private val sleepRecoveryPolicy = SleepRecoveryPolicy()
+    private var powerStateReceiver: android.content.BroadcastReceiver? = null
+
+    private fun registerPowerStateReceiver() {
+        if (powerStateReceiver != null) return
+        sleepRecoveryPolicy.reset()
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (!_isRunning.value || isDisconnecting.get() || isCancellationRequested.get() || serviceDestroyed) return
+                val action = intent.action ?: return
+                val now = android.os.SystemClock.elapsedRealtime()
+                serviceScope?.launch(Dispatchers.IO) {
+                    if (!_isRunning.value || isDisconnecting.get() || isCancellationRequested.get() || serviceDestroyed) return@launch
+                    when (action) {
+                        Intent.ACTION_SCREEN_OFF -> {
+                            sleepRecoveryPolicy.onScreenOff(now)
+                            singBoxEngine?.onScreenStateChanged(false)
+                        }
+                        PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED -> {
+                            val idle = getSystemService(PowerManager::class.java)?.isDeviceIdleMode == true
+                            when (sleepRecoveryPolicy.onDeviceIdleChanged(idle, now)) {
+                                SleepRecoveryPolicy.Action.PAUSE -> singBoxEngine?.onDevicePaused()
+                                SleepRecoveryPolicy.Action.RECOVER -> runWakeRecovery("doze-exit")
+                                SleepRecoveryPolicy.Action.WAKE_ONLY -> singBoxEngine?.wakeOnly()
+                                SleepRecoveryPolicy.Action.NONE -> Unit
+                            }
+                        }
+                        Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
+                            singBoxEngine?.onScreenStateChanged(true)
+                            when (sleepRecoveryPolicy.onScreenWakeOrUnlock(now)) {
+                                SleepRecoveryPolicy.Action.RECOVER -> runWakeRecovery(
+                                    if (action == Intent.ACTION_USER_PRESENT) "user-present" else "screen-on"
+                                )
+                                SleepRecoveryPolicy.Action.WAKE_ONLY -> singBoxEngine?.wakeOnly()
+                                else -> Unit
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        val filter = android.content.IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+            addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
+        }
+        runCatching {
+            androidx.core.content.ContextCompat.registerReceiver(
+                this,
+                receiver,
+                filter,
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            powerStateReceiver = receiver
+        }.onFailure { Log.w(TAG, "Power state receiver registration unavailable", it) }
+    }
+
+    private fun unregisterPowerStateReceiver() {
+        powerStateReceiver?.let { receiver ->
+            runCatching { unregisterReceiver(receiver) }
+        }
+        powerStateReceiver = null
+        sleepRecoveryPolicy.reset()
+    }
+
+    private fun runWakeRecovery(reason: String) {
+        val transientLock = runCatching {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SecureVPN::WakeRecovery").apply {
+                acquire(5_000L)
+            }
+        }.getOrNull()
+        try {
+            if (!_isRunning.value || isDisconnecting.get() || isCancellationRequested.get() || serviceDestroyed) return
+            singBoxEngine?.recoverAfterWake(reason)
+            if (runtimeLan?.enabled == true) {
+                runCatching { syncLanProxy() }
+            }
+        } finally {
+            runCatching { if (transientLock?.isHeld == true) transientLock.release() }
+        }
+    }
     
     // Connection start time for timer display
     @Volatile private var connectionStartTime: Long = 0L
@@ -392,6 +475,7 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
         _isRunning.value = false
         connectionStartTime = 0L
         sessionClock.clear()
+        unregisterPowerStateReceiver()
         stopStatsBroadcaster()
         // Each resource gets its own cleanup so one failure cannot skip the others.
         try { sstpEngine?.disconnect() } catch (e: Exception) { Log.w(TAG, "SSTP cleanup failed", e) }
@@ -881,6 +965,7 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
         
         startNotificationMonitor()
         startSessionMonitor()
+        registerPowerStateReceiver()
 
         // Initialize connection timer (will be set to current time when connected)
         connectionStartTime = 0L
