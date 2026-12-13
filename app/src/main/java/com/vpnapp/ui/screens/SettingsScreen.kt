@@ -36,6 +36,8 @@ import com.vpnapp.ui.tv.tvFocusHighlight
 import com.vpnapp.ui.tv.tvTextFieldNavigation
 import com.vpnapp.vpn.TunnelPreferences
 import com.vpnapp.vpn.singbox.TunnelDns
+import com.vpnapp.vpn.xray.VpnCoreEngine
+import com.vpnapp.vpn.xray.VpnCoreMode
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -46,6 +48,8 @@ fun SettingsScreen(
     onMtuSizeChange: (Int) -> Unit,
     v2rayMtuSize: Int,
     onV2RayMtuSizeChange: (Int) -> Unit,
+    coreEngineMode: VpnCoreMode = VpnCoreMode.AUTO,
+    onCoreEngineModeChange: (VpnCoreMode) -> Unit = {},
     bypassIran: Boolean,
     bypassPrivateIps: Boolean,
     forceXhttpStreamUp: Boolean,
@@ -212,6 +216,49 @@ fun SettingsScreen(
                 )
                 Text(
                     text = "V2Ray route changes apply to the active connection; existing connections may briefly restart. Other protocols apply changes on reconnect.",
+                    color = CurrentTextSecondary,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(16.dp)
+                )
+            }
+
+            SettingsSection(title = "VPN Core Engine (Dual-Core)") {
+                VpnCoreMode.entries.forEachIndexed { index, mode ->
+                    if (index > 0) Divider(color = CurrentSurfaceVariant)
+                    val selected = coreEngineMode == mode
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .appClickable { onCoreEngineModeChange(mode) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        RadioButton(
+                            selected = selected,
+                            onClick = null,
+                            colors = RadioButtonDefaults.colors(
+                                selectedColor = CurrentAccent,
+                                unselectedColor = CurrentTextMuted
+                            )
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = mode.label,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = if (selected) CurrentAccent else CurrentTextPrimary,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                            )
+                            Text(
+                                text = mode.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CurrentTextMuted
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = "Bundled cores: sing-box ${VpnCoreEngine.SINGBOX_VERSION} · Xray-core ${VpnCoreEngine.XRAY_VERSION}. Applies on next connection.",
                     color = CurrentTextSecondary,
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(16.dp)
@@ -539,6 +586,12 @@ fun SettingsScreen(
                     title = "App Version",
                     subtitle = com.vpnapp.BuildConfig.VERSION_NAME,
                     icon = Icons.Default.Info
+                )
+                Divider(color = CurrentSurfaceVariant)
+                SettingsItem(
+                    title = "VPN Cores",
+                    subtitle = "sing-box ${VpnCoreEngine.SINGBOX_VERSION} · Xray-core ${VpnCoreEngine.XRAY_VERSION}",
+                    icon = Icons.Default.Memory
                 )
                 if (onCheckForUpdates != null) {
                     val available = com.vpnapp.update.DailyUpdateCheck.preferences(context)

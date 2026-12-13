@@ -91,6 +91,7 @@ class TunnelDnsRuntimeTest {
                 override fun startDefaultInterfaceMonitor(listener: InterfaceUpdateListener?) {}
                 override fun startNeighborMonitor(listener: NeighborUpdateListener?) {}
                 override fun tailscaleHostname(): String = ""
+                override fun underAppStore(): Boolean = false
                 override fun underNetworkExtension(): Boolean = false
                 override fun usePlatformAutoDetectInterfaceControl(): Boolean = false
                 override fun usePlatformBridge(): Boolean = false
@@ -217,6 +218,7 @@ class TunnelDnsRuntimeTest {
                 override fun startDefaultInterfaceMonitor(listener: InterfaceUpdateListener?) {}
                 override fun startNeighborMonitor(listener: NeighborUpdateListener?) {}
                 override fun tailscaleHostname(): String = ""
+                override fun underAppStore(): Boolean = false
                 override fun underNetworkExtension(): Boolean = false
                 override fun usePlatformAutoDetectInterfaceControl(): Boolean = false
                 override fun usePlatformBridge(): Boolean = false

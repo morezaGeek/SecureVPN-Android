@@ -336,4 +336,59 @@ class LanProxyServerTest {
         assertFalse(LanProxyServer.isAllowedLanPeer(InetAddress.getByName("8.8.8.8")))
         assertFalse(LanProxyServer.isAllowedLanPeer(InetAddress.getByName("1.1.1.1")))
     }
+
+    @Test(timeout = 5000) fun httpConnectSupportsUnderscoreHostnamesAndCallsPrepareListenerBeforeBind() {
+        val seenHost = AtomicReference<String>()
+        val listenerBoundAtPrepare = AtomicReference<Boolean>()
+        val mixed = settings.copy(protocol = LanProxyProtocol.MIXED, socksAuthentication = false, username = "", password = "")
+        Origin(::echo).use { origin ->
+            LanProxyServer(
+                settings = mixed,
+                createSocket = { Socket() },
+                resolveHost = { loopback },
+                listenAddress = InetSocketAddress(loopback, 0),
+                connectTarget = { host, port ->
+                    seenHost.set(host)
+                    Socket(loopback, port)
+                },
+                prepareListener = { listener ->
+                    listenerBoundAtPrepare.set(listener.isBound)
+                }
+            ).use { proxy ->
+                assertEquals(false, listenerBoundAtPrepare.get())
+                connect(proxy).use { client ->
+                    client.getOutputStream().write(
+                        "CONNECT api_edge.example.test:${origin.port} HTTP/1.1\r\nHost: api_edge.example.test\r\n\r\n".toByteArray()
+                    )
+                    assertTrue(headers(client).startsWith("HTTP/1.1 200"))
+                    assertEquals("api_edge.example.test", seenHost.get())
+                    assertEcho(client)
+                }
+            }
+        }
+    }
+
+    @Test(timeout = 5000) fun clientUploadHalfCloseDoesNotAbortOngoingServerResponse() {
+        val payload = "downloaded-after-client-fin".toByteArray()
+        Origin { origin ->
+            // Wait until client half-closes upload side, then send full download body
+            while (origin.getInputStream().read() != -1) { /* drain */ }
+            origin.getOutputStream().write(payload)
+            origin.getOutputStream().flush()
+        }.use { origin ->
+            server(settings.copy(protocol = LanProxyProtocol.HTTP)).use { proxy ->
+                connect(proxy).use { client ->
+                    client.getOutputStream().write(
+                        "CONNECT download.test:${origin.port} HTTP/1.1\r\nHost: download.test\r\n\r\n".toByteArray()
+                    )
+                    assertTrue(headers(client).startsWith("HTTP/1.1 200"))
+                    client.getOutputStream().write("req".toByteArray())
+                    client.getOutputStream().flush()
+                    client.shutdownOutput()
+                    val received = client.getInputStream().readBytes()
+                    assertArrayEquals(payload, received)
+                }
+            }
+        }
+    }
 }

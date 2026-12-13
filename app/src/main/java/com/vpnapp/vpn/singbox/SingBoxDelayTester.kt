@@ -59,7 +59,15 @@ object SingBoxDelayTester {
                 cancellableProbe { resources ->
                     if (profile.protocol == VpnProtocol.OPENCONNECT || profile.protocol == VpnProtocol.SSTP) {
                         testTlsServerDelay(profile, resources)
-                    } else testSingBoxDelay(context, profile, targetUrl, quickCheck, resources)
+                    } else {
+                        val coreMode = com.vpnapp.vpn.xray.VpnCoreEngine.readMode(context)
+                        val engine = com.vpnapp.vpn.xray.VpnCoreEngine.resolve(profile, coreMode)
+                        if (engine == com.vpnapp.vpn.xray.ActiveCoreEngine.XRAY && com.vpnapp.vpn.xray.XrayEngine.isAvailable(context)) {
+                            testXrayDelay(context, profile, targetUrl, quickCheck, resources)
+                        } else {
+                            testSingBoxDelay(context, profile, targetUrl, quickCheck, resources)
+                        }
+                    }
                 }
             } ?: -1
         }
@@ -107,6 +115,82 @@ object SingBoxDelayTester {
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (e: Exception) {
             Log.w(TAG, "${profile.protocol} TLS delay test failed for ${profile.name}: ${e.message}")
+            -1
+        }
+    }
+
+    private suspend fun testXrayDelay(
+        context: Context,
+        profile: VpnProfile,
+        target: String,
+        quickCheck: Boolean,
+        resources: ProbeResources
+    ): Int {
+        return try {
+            val resolvedAddress = try {
+                InetAddress.getByName(profile.serverAddress).hostAddress ?: profile.serverAddress
+            } catch (_: Exception) {
+                profile.serverAddress
+            }
+            coroutineContext.ensureActive()
+
+            val xray = com.vpnapp.vpn.xray.XrayEngine(context)
+            resources.register { xray.stop() }
+            xray.start(profile, resolvedServerAddress = resolvedAddress, includeHttpInbound = true)
+            val testPort = xray.httpPort ?: return -1
+            coroutineContext.ensureActive()
+
+            val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", testPort))
+            val targetUrl = URL(target)
+
+            val conn1 = targetUrl.openConnection(proxy) as HttpURLConnection
+            resources.register { conn1.disconnect() }
+            coroutineContext.ensureActive()
+            conn1.connectTimeout = 4000
+            conn1.readTimeout = 4000
+            conn1.setRequestProperty("User-Agent", "Mozilla/5.0")
+            conn1.setRequestProperty("Connection", if (quickCheck) "close" else "keep-alive")
+            conn1.useCaches = false
+            val start1 = System.currentTimeMillis()
+            val code1 = conn1.responseCode
+            val firstDelay = (System.currentTimeMillis() - start1).toInt()
+            try { conn1.inputStream?.close() } catch (_: Exception) {}
+
+            if (code1 != 204 && code1 != 200) {
+                Log.w(TAG, "Xray test request 1 returned HTTP $code1 for ${profile.name}")
+                return -1
+            }
+            if (quickCheck) return firstDelay.coerceAtLeast(1)
+            coroutineContext.ensureActive()
+
+            var realDelay = firstDelay
+            try {
+                val conn2 = targetUrl.openConnection(proxy) as HttpURLConnection
+                resources.register { conn2.disconnect() }
+                coroutineContext.ensureActive()
+                conn2.connectTimeout = 3000
+                conn2.readTimeout = 3000
+                conn2.setRequestProperty("User-Agent", "Mozilla/5.0")
+                conn2.setRequestProperty("Connection", "keep-alive")
+                conn2.useCaches = false
+                val start2 = System.currentTimeMillis()
+                val code2 = conn2.responseCode
+                val secondDelay = (System.currentTimeMillis() - start2).toInt()
+                try { conn2.inputStream?.close() } catch (_: Exception) {}
+                if (code2 == 204 || code2 == 200) {
+                    realDelay = secondDelay
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+
+            Log.i(TAG, "Xray real delay for ${profile.name}: ${realDelay}ms")
+            realDelay.coerceAtLeast(1)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Xray delay test failed for ${profile.name}: ${e.message}")
             -1
         }
     }
@@ -213,6 +297,7 @@ object SingBoxDelayTester {
                 override fun startDefaultInterfaceMonitor(listener: InterfaceUpdateListener?) {}
                 override fun startNeighborMonitor(listener: NeighborUpdateListener?) {}
                 override fun tailscaleHostname(): String = ""
+                override fun underAppStore(): Boolean = false
                 override fun underNetworkExtension(): Boolean = false
                 override fun usePlatformAutoDetectInterfaceControl(): Boolean = false
                 override fun usePlatformBridge(): Boolean = false

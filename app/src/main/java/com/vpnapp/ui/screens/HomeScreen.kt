@@ -266,6 +266,7 @@ fun HomeScreen(
                         countryCode = if (connected) connectionInfo.stats.countryCode else "",
                         mtu = if (connected) connectionInfo.stats.mtu else 0,
                         ping = if (connected) connectionInfo.stats.ping else 0,
+                        activeCore = if (connected) connectionInfo.stats.activeCore else "",
                         connected = connected,
                         onPingClick = onTestCurrentLatency
                     )
@@ -548,10 +549,11 @@ fun HomeScreen(
             // Top bar
             TopAppBar(
                 title = {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("SecureVPN", style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold, color = CurrentTextPrimary)
-                        Text("v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.labelSmall, color = CurrentTextSecondary)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text("SecureVPN", style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
+                            fontWeight = FontWeight.Bold, color = CurrentTextPrimary, maxLines = 1, softWrap = false)
+                        Text("v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                            color = CurrentTextSecondary, maxLines = 1, softWrap = false)
                     }
                 },
                 actions = {
@@ -658,6 +660,7 @@ fun HomeScreen(
                     countryCode = if (connected) connectionInfo.stats.countryCode else "",
                     mtu = if (connected) connectionInfo.stats.mtu else 0,
                     ping = if (connected) connectionInfo.stats.ping else 0,
+                    activeCore = if (connected) connectionInfo.stats.activeCore else "",
                     connected = connected,
                     onPingClick = onTestCurrentLatency
                 )
@@ -1485,6 +1488,7 @@ private fun IpAddressDisplay(
     countryCode: String? = null,
     mtu: Int = 0,
     ping: Long = -1L,
+    activeCore: String = "",
     connected: Boolean,
     onPingClick: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -1521,6 +1525,24 @@ private fun IpAddressDisplay(
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                     color = CurrentTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (connected && mtu > 0) Text("MTU $mtu", style = MaterialTheme.typography.labelSmall, color = CurrentTextSecondary)
+            }
+            if (connected && activeCore.isNotBlank()) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(Icons.Default.Memory, contentDescription = null, tint = CurrentAccent, modifier = Modifier.size(13.dp))
+                    Text("Core:", style = MaterialTheme.typography.labelSmall, color = CurrentTextSecondary)
+                    Text(
+                        activeCore,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        fontWeight = FontWeight.SemiBold,
+                        color = CurrentAccent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                 Text("Local IP (before VPN):",style=MaterialTheme.typography.labelSmall,color=CurrentTextSecondary)

@@ -28,6 +28,27 @@ data class ProbeEndpoint(val port: Int, val username: String, val password: Stri
         fun create(): ProbeEndpoint = ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use {
             ProbeEndpoint(it.localPort, UUID.randomUUID().toString(), UUID.randomUUID().toString())
         }
+
+        private val ipv4Regex = Regex("^\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}$")
+        internal fun parseNumericAddress(host: String): ByteArray? {
+            if (ipv4Regex.matches(host)) {
+                val parts = host.split('.')
+                val out = ByteArray(4)
+                for (i in 0 until 4) {
+                    val v = parts[i].toIntOrNull() ?: return null
+                    if (v !in 0..255) return null
+                    out[i] = v.toByte()
+                }
+                return out
+            }
+            if (':' in host) {
+                return runCatching {
+                    val addr = java.net.InetAddress.getByName(host)
+                    if (addr is java.net.Inet6Address) addr.address else null
+                }.getOrNull()
+            }
+            return null
+        }
     }
 
     fun connect(host: String, destinationPort: Int): Socket = connect(host, destinationPort, {}, 5000)
@@ -49,11 +70,19 @@ data class ProbeEndpoint(val port: Int, val username: String, val password: Stri
             output.write(byteArrayOf(1, user.size.toByte()) + user + byteArrayOf(pass.size.toByte()) + pass)
             output.flush()
             check(input.readUnsignedByte() == 1 && input.readUnsignedByte() == 0) { "SOCKS authentication failed" }
-            // Send the domain to the core; Android never resolves or caches its FakeIP.
-            val domain = host.toByteArray(Charsets.UTF_8)
-            require(domain.size in 1..255)
-            output.write(byteArrayOf(5, 1, 0, 3, domain.size.toByte()) + domain +
-                byteArrayOf((destinationPort ushr 8).toByte(), destinationPort.toByte()))
+            // Encode IPv4/IPv6 literals with their RFC 1928 ATYP and send domains as ATYP=3
+            // so Android never resolves or caches FakeIP while literal IPs route cleanly.
+            val cleanHost = host.trim().removeSurrounding("[", "]")
+            val portBytes = byteArrayOf((destinationPort ushr 8).toByte(), destinationPort.toByte())
+            val addressBytes = parseNumericAddress(cleanHost)?.let { raw ->
+                val atyp: Byte = if (raw.size == 4) 1 else 4
+                byteArrayOf(atyp) + raw
+            } ?: run {
+                val domain = cleanHost.toByteArray(Charsets.UTF_8)
+                require(domain.size in 1..255)
+                byteArrayOf(3, domain.size.toByte()) + domain
+            }
+            output.write(byteArrayOf(5, 1, 0) + addressBytes + portBytes)
             output.flush()
             check(input.readUnsignedByte() == 5 && input.readUnsignedByte() == 0) { "SOCKS connect failed" }
             input.readUnsignedByte()

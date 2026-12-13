@@ -15,6 +15,12 @@ object VpnPrivateRouteExcluder {
         "192.168.0.0" to 16
     )
 
+    val PRIVATE_IPV6_EXCLUDES = listOf(
+        "::1" to 128,
+        "fc00::" to 7,
+        "fe80::" to 10
+    )
+
     private val EXCLUDED_RANGES: List<Pair<Long, Long>> = (PRIVATE_EXCLUDES + listOf(
         "0.0.0.0" to 8,
         "224.0.0.0" to 4,

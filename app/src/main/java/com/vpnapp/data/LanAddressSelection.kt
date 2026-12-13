@@ -10,7 +10,7 @@ data class LanInterfaceCandidate(
 /** LAN proxy endpoints only; this does not choose the device's Internet uplink. */
 object LanAddressSelection {
     private val lanInterface = Regex(
-        "^(?:(?:ap|swlan|wlan|eth|rndis|usb|bnep|bridge)[a-z0-9_.:-]*|br(?:[0-9]|[-_])[a-z0-9_.:-]*)$",
+        "^(?:(?:ap|softap|swlan|wlan|eth|rndis|ncm|usb|tether|p2p|bnep|bridge)[a-z0-9_.:-]*|br(?:[0-9]|[-_])[a-z0-9_.:-]*)$",
         RegexOption.IGNORE_CASE
     )
 

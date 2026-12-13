@@ -26,6 +26,10 @@ import com.vpnapp.vpn.singbox.SingBoxEngine
 import com.vpnapp.vpn.singbox.TunnelDns
 import com.vpnapp.vpn.singbox.TunnelDnsSettings
 import com.vpnapp.vpn.sstp.SstpEngine
+import com.vpnapp.vpn.xray.ActiveCoreEngine
+import com.vpnapp.vpn.xray.VpnCoreEngine
+import com.vpnapp.vpn.xray.VpnCoreMode
+import com.vpnapp.vpn.xray.XrayEngine
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -125,10 +129,14 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
         runCatching { lanProxy?.close() };lanProxy=null;lanNetwork=network;lanProbe=probe;lanConfig=config
         lanStartError=null
         if(ready) runCatching {
-            val lanRoutesExcluded = currentBypassPrivateIps || config.enabled
-            lanProxy=LanVpnProxy(config, probe, network, protectClient={ socket ->
-                protect(socket) || lanRoutesExcluded
-            })
+            val lanRoutesExcluded = tunExcludedLan
+            lanProxy=LanVpnProxy(
+                settings = config,
+                probe = probe,
+                network = network,
+                protectClient = { socket -> protect(socket) || lanRoutesExcluded },
+                protectListener = ::protectServerSocket
+            )
         }
             .onFailure { Log.w(TAG,"LAN proxy could not start",it)
                 lanStartError="Could not open port ${config.port}. Choose another port or reconnect VPN."
@@ -285,6 +293,27 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
     // V2Ray Profile Holder
     private var v2rayProfile: VpnProfile? = null
     private var singBoxEngine: SingBoxEngine? = null
+    private var xrayEngine: XrayEngine? = null
+    @Volatile private var currentCoreMode: VpnCoreMode = VpnCoreMode.AUTO
+    @Volatile private var currentActiveCore: String = ""
+    @Volatile private var tunExcludedLan: Boolean = false
+
+    private fun protectServerSocket(server: java.net.ServerSocket) {
+        runCatching {
+            val getImpl = java.net.ServerSocket::class.java.getDeclaredMethod("getImpl").apply { isAccessible = true }
+            val impl = getImpl.invoke(server) ?: return@runCatching
+            val getFd = java.net.SocketImpl::class.java.getDeclaredMethod("getFileDescriptor").apply { isAccessible = true }
+            val fd = getFd.invoke(impl) as? java.io.FileDescriptor ?: return@runCatching
+            if (fd.valid()) {
+                ParcelFileDescriptor.dup(fd).use { dup ->
+                    val ok = protect(dup.fd)
+                    Log.d(TAG, "LAN listener socket protected=$ok")
+                }
+            }
+        }.onFailure {
+            Log.d(TAG, "LAN listener pre-bind protect skipped (${it.javaClass.simpleName}); using TUN LAN exclusions")
+        }
+    }
     
     // Packet counters for logging
     private var packetsSent = 0
@@ -482,10 +511,14 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
         try { openConnectEngine?.disconnect() } catch (e: Exception) { Log.w(TAG, "OpenConnect cleanup failed", e) }
         try { nativeOpenConnectEngine?.disconnect() } catch (e: Exception) { Log.w(TAG, "Native cleanup failed", e) }
         try { singBoxEngine?.stop() } catch (e: Exception) { Log.w(TAG, "Sing-box cleanup failed", e) }
+        try { xrayEngine?.stop() } catch (e: Exception) { Log.w(TAG, "Xray cleanup failed", e) }
         sstpEngine = null
         openConnectEngine = null
         nativeOpenConnectEngine = null
         singBoxEngine = null
+        xrayEngine = null
+        currentActiveCore = ""
+        tunExcludedLan = false
         try { vpnOutputStream?.close() } catch (e: Exception) { Log.w(TAG, "Stream cleanup failed", e) }
         synchronized(tunnelLock) {
             try { vpnInterface?.close() } catch (e: Exception) { Log.w(TAG, "TUN cleanup failed", e) }
@@ -561,6 +594,8 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
         const val EXTRA_OPENCONNECT_GROUP_LABEL = "openconnect_group_label"
         const val EXTRA_CONNECTION_TIME = "connection_time"
         const val EXTRA_PUBLIC_IP = "public_ip"
+        const val EXTRA_CORE_ENGINE = "core_engine"
+        const val EXTRA_ACTIVE_CORE = "active_core"
         
         private const val NOTIFICATION_CHANNEL_ID = "vpn_channel"
         private const val NOTIFICATION_ID = 1
@@ -656,6 +691,8 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
                 val prefs = applicationContext.getSharedPreferences("vpn_app_prefs", Context.MODE_PRIVATE)
                 runtimeDns = TunnelDnsSettings.read(intent) ?: TunnelDnsSettings.fromPreferences(prefs)
                 runtimeLan = LanShareSettings.fromIntent(intent)
+                currentCoreMode = intent.getStringExtra(EXTRA_CORE_ENGINE)?.let(VpnCoreMode::parse)
+                    ?: VpnCoreEngine.readMode(prefs)
                 val bypassIran = intent.getBooleanExtra("bypass_iran", prefs.getBoolean(TunnelPreferences.BYPASS_IRAN_KEY, false))
                 val bypassPrivateIps = intent.getBooleanExtra("bypass_private_ips", prefs.getBoolean("bypass_private_ips", true))
                 val usesV2RaySettings = currentProtocol.usesV2RaySettings
@@ -725,8 +762,24 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
                 connect(profileName, serverIp, serverPort, username, password, skipCertVerify, bufferSize, tcpNoDelay, disableDtls, mtu, useNative, openConnectGroup, openConnectGroupLabel)
             }
             ACTION_LAN_SHARE_CONFIG -> {
-                runtimeLan=LanShareSettings.fromIntent(intent) ?: runtimeLan
-                serviceScope?.launch { syncLanProxy() }
+                val nextLan = LanShareSettings.fromIntent(intent) ?: runtimeLan
+                runtimeLan = nextLan
+                serviceScope?.launch {
+                    if (_isRunning.value && nextLan?.enabled == true && !tunExcludedLan &&
+                        !isDisconnecting.get() && !isCancellationRequested.get()
+                    ) {
+                        synchronized(routingLock) {
+                            val profile = v2rayProfile
+                            if (profile != null && singBoxEngine?.isRunning() == true) {
+                                runCatching {
+                                    Log.i(TAG, "Rebuilding TUN routes to exclude LAN/Hotspot subnets for LAN sharing")
+                                    singBoxEngine?.reloadRouting(profile)
+                                }.onFailure { Log.w(TAG, "Could not rebuild TUN routes for LAN sharing", it) }
+                            }
+                        }
+                    }
+                    syncLanProxy()
+                }
                 if(!_isRunning.value && !isConnecting.get()) stopSelf(startId)
             }
             ACTION_UI_VISIBILITY -> {
@@ -808,6 +861,7 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
                         // Send persisted GeoIP data
                         putExtra(EXTRA_PUBLIC_IP, currentPublicIp)
                         putExtra(EXTRA_COUNTRY_CODE, currentCountryCode)
+                        putExtra(EXTRA_ACTIVE_CORE, currentActiveCore)
                     })
                     // Also send current stats
                     val totals = counters()
@@ -1117,6 +1171,7 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
         })
         try {
             val excludeLan = currentBypassPrivateIps || (runtimeLan?.enabled == true)
+            tunExcludedLan = excludeLan
             val builder = Builder()
                 .setSession("SecureVPN - $serverAddr")
                 .addAddress(privateIp, 24)
@@ -1458,7 +1513,57 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
             if (serviceDestroyed || isCancellationRequested.get() || isDisconnecting.get()) return@launch
             try {
                 updateState(ConnectionState.CONNECTING)
-                log(LogLevel.INFO, "Starting sing-box connection for ${profile.protocol.displayName}...")
+                val targetProfile = v2rayProfile ?: profile
+                val desiredEngine = VpnCoreEngine.resolve(targetProfile, currentCoreMode)
+                var xrayPort: Int? = null
+                var startedXray: XrayEngine? = null
+
+                if (desiredEngine == ActiveCoreEngine.XRAY) {
+                    if (XrayEngine.isAvailable(applicationContext)) {
+                        log(LogLevel.INFO, "Starting Xray-core ${VpnCoreEngine.XRAY_VERSION} for ${targetProfile.protocol.displayName}...")
+                        val dns = runtimeDns ?: TunnelDnsSettings.fromPreferences(
+                            applicationContext.getSharedPreferences("vpn_app_prefs", Context.MODE_PRIVATE)
+                        )
+                        val cleanAddr = targetProfile.serverAddress.removeSurrounding("[", "]")
+                        val isIp = cleanAddr.matches(Regex("^\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}$")) || ':' in cleanAddr
+                        val resolvedAddr = if (isIp) cleanAddr else SingBoxConfigGenerator.resolveServerAddress(
+                            cleanAddr, applicationContext, dns.preferIpv6
+                        )
+                        val xray = XrayEngine(
+                            context = applicationContext,
+                            protectFd = { fd -> protect(fd) },
+                            onLog = { msg ->
+                                sendBroadcast(Intent(ACTION_VPN_STATUS).setPackage(packageName).apply {
+                                    putExtra(EXTRA_STATUS, "LOG")
+                                    putExtra("message", msg)
+                                })
+                            }
+                        )
+                        try {
+                            xrayPort = xray.start(targetProfile, resolvedServerAddress = resolvedAddr)
+                            startedXray = xray
+                        } catch (xrayErr: Exception) {
+                            xray.stop()
+                            if (currentCoreMode == VpnCoreMode.AUTO) {
+                                Log.w(TAG, "Xray-core startup failed in Auto mode; falling back to sing-box", xrayErr)
+                                log(LogLevel.WARNING, "Xray-core unavailable (${xrayErr.message}); falling back to sing-box ${VpnCoreEngine.SINGBOX_VERSION}")
+                                sendBroadcast(Intent(ACTION_VPN_STATUS).setPackage(packageName).apply {
+                                    putExtra(EXTRA_STATUS, "LOG")
+                                    putExtra("message", "Xray-core fallback -> sing-box: ${xrayErr.message}")
+                                })
+                            } else {
+                                throw xrayErr
+                            }
+                        }
+                    } else if (currentCoreMode == VpnCoreMode.XRAY) {
+                        throw IllegalStateException("Bundled Xray-core binary is unavailable on this device")
+                    }
+                }
+
+                currentActiveCore = VpnCoreEngine.displayLabel(
+                    if (xrayPort != null) ActiveCoreEngine.XRAY else ActiveCoreEngine.SINGBOX
+                )
+                log(LogLevel.INFO, "Starting $currentActiveCore connection for ${targetProfile.protocol.displayName}...")
 
                 val engine = SingBoxEngine(applicationContext, object : SingBoxEngine.SingBoxCallback {
                     override fun onStarted() {
@@ -1487,6 +1592,7 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
                             putExtra(EXTRA_SERVER_IP, profile.serverAddress)
                             putExtra(EXTRA_PROFILE_NAME, profile.name)
                             putExtra(EXTRA_MTU, currentMtu)
+                            putExtra(EXTRA_ACTIVE_CORE, currentActiveCore)
                             com.vpnapp.vpn.singbox.ProbeEndpoint.active?.writeTo(this)
                         })
                         
@@ -1547,6 +1653,7 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
                         
                         try {
                             val excludeLan = currentBypassPrivateIps || (runtimeLan?.enabled == true)
+                            tunExcludedLan = excludeLan
                             val builder = Builder()
                                 .setSession("RahaVPN - ${profile.serverAddress}")
                                 .addAddress(address, prefix)
@@ -1597,6 +1704,16 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
                                         Log.w(TAG, "Failed to exclude private route $routeAddr/$routePrefix: ${e.message}")
                                     }
                                 }
+                                if (ipv6Address != null) {
+                                    VpnPrivateRouteExcluder.PRIVATE_IPV6_EXCLUDES.forEach { (routeAddr, routePrefix) ->
+                                        try {
+                                            val ipPrefix = android.net.IpPrefix(java.net.InetAddress.getByName(routeAddr), routePrefix)
+                                            builder.excludeRoute(ipPrefix)
+                                        } catch (e: Exception) {
+                                            Log.w(TAG, "Failed to exclude IPv6 private route $routeAddr/$routePrefix: ${e.message}")
+                                        }
+                                    }
+                                }
                             }
 
                             // Note: VPN app is NOT excluded so that GeoIP checks go through the tunnel.
@@ -1637,9 +1754,12 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
 
                 synchronized(routingLock) {
                     if (!serviceDestroyed && !isCancellationRequested.get() && !isDisconnecting.get()) {
+                        xrayEngine = startedXray
                         singBoxEngine = engine
-                        engine.runtimeDns=runtimeDns
-                        engine.start(v2rayProfile ?: profile)
+                        engine.runtimeDns = runtimeDns
+                        engine.start(v2rayProfile ?: profile, upstreamSocksPort = xrayPort)
+                    } else {
+                        startedXray?.stop()
                     }
                 }
 

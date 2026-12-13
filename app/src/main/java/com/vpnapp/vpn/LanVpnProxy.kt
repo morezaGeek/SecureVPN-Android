@@ -19,7 +19,8 @@ class LanVpnProxy(
     settings: LanShareSettings,
     probe: ProbeEndpoint?,
     network: Network?,
-    protectClient: (Socket) -> Boolean
+    protectClient: (Socket) -> Boolean,
+    protectListener: (java.net.ServerSocket) -> Unit = {}
 ) : Closeable {
     private val server = LanProxyServer(
         settings = settings,
@@ -33,6 +34,7 @@ class LanVpnProxy(
             all.firstOrNull { it is Inet4Address } ?: all.first()
         },
         prepareClient = protectClient,
+        prepareListener = protectListener,
         connectTarget = if (probe != null) {
             { host, port ->
                 probe.connect(host.trim().removeSurrounding("[", "]"), port, registerSocket = {}, timeoutMs = 15000)

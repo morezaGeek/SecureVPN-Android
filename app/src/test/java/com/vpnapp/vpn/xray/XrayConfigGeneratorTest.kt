@@ -1,0 +1,142 @@
+package com.vpnapp.vpn.xray
+
+import com.vpnapp.data.VpnProfile
+import com.vpnapp.data.VpnProtocol
+import com.vpnapp.vpn.VpnPrivateRouteExcluder
+import com.vpnapp.vpn.singbox.ProbeEndpoint
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class XrayConfigGeneratorTest {
+
+    private fun baseVlessXhttp() = VpnProfile(
+        name = "DE XHTTP",
+        serverAddress = "edge.example.com",
+        port = 443,
+        protocol = VpnProtocol.VLESS,
+        v2rayUuid = "11111111-2222-3333-4444-555555555555",
+        v2rayNetwork = "xhttp",
+        v2rayType = "stream-up",
+        v2rayPath = "/xhttp",
+        v2rayHost = "edge.example.com",
+        v2raySni = "edge.example.com",
+        v2rayTls = "tls",
+        v2raySecurity = "tls",
+        v2rayFp = "chrome",
+        skipCertificateVerification = false,
+        v2rayXhttpExtra = """{"scMaxEachPostBytes":1000000,"noGRPCHeader":true}"""
+    )
+
+    @Test
+    fun coreEngineAutoSelectsXrayForCleanXhttpAndSingBoxOtherwise() {
+        val xhttp = baseVlessXhttp()
+        assertEquals(ActiveCoreEngine.XRAY, VpnCoreEngine.resolve(xhttp, VpnCoreMode.AUTO))
+        assertEquals(ActiveCoreEngine.SINGBOX, VpnCoreEngine.resolve(xhttp, VpnCoreMode.SINGBOX))
+        assertEquals(ActiveCoreEngine.XRAY, VpnCoreEngine.resolve(xhttp, VpnCoreMode.XRAY))
+
+        // Insecure TLS or ECH falls back to sing-box in Auto mode
+        assertEquals(
+            ActiveCoreEngine.SINGBOX,
+            VpnCoreEngine.resolve(xhttp.copy(skipCertificateVerification = true), VpnCoreMode.AUTO)
+        )
+        assertEquals(
+            ActiveCoreEngine.SINGBOX,
+            VpnCoreEngine.resolve(xhttp.copy(v2rayEch = "ech.example.com"), VpnCoreMode.AUTO)
+        )
+
+        val ws = xhttp.copy(v2rayNetwork = "ws")
+        assertEquals(ActiveCoreEngine.SINGBOX, VpnCoreEngine.resolve(ws, VpnCoreMode.AUTO))
+        assertEquals(ActiveCoreEngine.XRAY, VpnCoreEngine.resolve(ws, VpnCoreMode.XRAY))
+
+        // Hysteria2 & OpenConnect always use sing-box
+        val hy2 = xhttp.copy(protocol = VpnProtocol.HYSTERIA2, password = "secret")
+        assertEquals(ActiveCoreEngine.SINGBOX, VpnCoreEngine.resolve(hy2, VpnCoreMode.XRAY))
+        val oc = xhttp.copy(protocol = VpnProtocol.OPENCONNECT, username = "u", password = "p")
+        assertEquals(ActiveCoreEngine.SINGBOX, VpnCoreEngine.resolve(oc, VpnCoreMode.XRAY))
+    }
+
+    @Test
+    fun generatesValidVlessXhttpWithExtraAndNeverEmitsRemovedAllowInsecure() {
+        val profile = baseVlessXhttp().copy(skipCertificateVerification = true)
+        val raw = XrayConfigGenerator.generate(
+            profile = profile,
+            socksPort = 18080,
+            httpPort = 18081,
+            resolvedServerAddress = "104.21.58.52"
+        )
+        val json = JSONObject(raw)
+        assertEquals(2, json.getJSONArray("inbounds").length())
+        val proxy = json.getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("vless", proxy.getString("protocol"))
+        val vnext = proxy.getJSONObject("settings").getJSONArray("vnext").getJSONObject(0)
+        assertEquals("104.21.58.52", vnext.getString("address"))
+        assertEquals(443, vnext.getInt("port"))
+
+        val stream = proxy.getJSONObject("streamSettings")
+        assertEquals("xhttp", stream.getString("network"))
+        assertEquals("tls", stream.getString("security"))
+        val tls = stream.getJSONObject("tlsSettings")
+        assertEquals("edge.example.com", tls.getString("serverName"))
+        assertFalse("Xray v26+ rejects allowInsecure", tls.has("allowInsecure"))
+        assertEquals("chrome", tls.getString("fingerprint"))
+
+        val xhttp = stream.getJSONObject("xhttpSettings")
+        assertEquals("/xhttp", xhttp.getString("path"))
+        assertEquals("stream-up", xhttp.getString("mode"))
+        assertEquals(1000000, xhttp.getJSONObject("extra").getInt("scMaxEachPostBytes"))
+    }
+
+    @Test
+    fun generatesValidRealityAndShadowsocksAndTrojanConfigs() {
+        val reality = baseVlessXhttp().copy(
+            v2rayNetwork = "tcp",
+            v2raySecurity = "reality",
+            v2rayTls = "tls",
+            v2rayFlow = "xtls-rprx-vision",
+            v2rayPbk = "testPublicKey123",
+            v2rayShortId = "abcd",
+            v2rayFp = "invalid_fp"
+        )
+        val realityJson = JSONObject(XrayConfigGenerator.generate(reality, socksPort = 19000))
+        val rStream = realityJson.getJSONArray("outbounds").getJSONObject(0).getJSONObject("streamSettings")
+        assertEquals("raw", rStream.getString("network"))
+        assertEquals("reality", rStream.getString("security"))
+        assertEquals("chrome", rStream.getJSONObject("realitySettings").getString("fingerprint"))
+        assertEquals("testPublicKey123", rStream.getJSONObject("realitySettings").getString("publicKey"))
+
+        val ss = VpnProfile(
+            name = "SS",
+            serverAddress = "1.2.3.4",
+            port = 8388,
+            protocol = VpnProtocol.SHADOWSOCKS,
+            username = "aes-256-gcm",
+            password = "pass"
+        )
+        val ssJson = JSONObject(XrayConfigGenerator.generate(ss, socksPort = 19001))
+        assertEquals("shadowsocks", ssJson.getJSONArray("outbounds").getJSONObject(0).getString("protocol"))
+    }
+
+    @Test
+    fun probeEndpointParsesIpv4Ipv6AndDomainProperly() {
+        val v4 = ProbeEndpoint.parseNumericAddress("192.168.43.1")
+        assertNotNull(v4)
+        assertEquals(4, v4!!.size)
+        assertEquals(192.toByte(), v4[0])
+
+        val v6 = ProbeEndpoint.parseNumericAddress("2606:4700:4700::1111")
+        assertNotNull(v6)
+        assertEquals(16, v6!!.size)
+
+        assertNull(ProbeEndpoint.parseNumericAddress("www.google.com"))
+        assertNull(ProbeEndpoint.parseNumericAddress("999.1.1.1"))
+    }
+
+    @Test
+    fun privateIpv6ExcludesCoverLoopbackUlaAndLinkLocal() {
+        val prefixes = VpnPrivateRouteExcluder.PRIVATE_IPV6_EXCLUDES
+        assertTrue(prefixes.contains("::1" to 128))
+        assertTrue(prefixes.contains("fc00::" to 7))
+        assertTrue(prefixes.contains("fe80::" to 10))
+    }
+}

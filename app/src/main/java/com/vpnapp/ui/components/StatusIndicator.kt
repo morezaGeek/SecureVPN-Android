@@ -5,6 +5,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import com.vpnapp.ui.components.appClickable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -17,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.vpnapp.data.ConnectionState
 import com.vpnapp.data.ConnectionStats
 import com.vpnapp.ui.theme.*
@@ -65,25 +67,89 @@ fun ConnectionStatusIndicator(
 @Composable
 fun CompactTrafficRow(stats: ConnectionStats, modifier: Modifier = Modifier) {
     var showDetails by remember { mutableStateOf(false) }
-    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CurrentCard)
-        .appClickable(onClickLabel = "Traffic details") { showDetails = true }
-        .padding(horizontal = 10.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        CompactTrafficValue(Icons.Default.ArrowDownward, "Download", formatSpeed(stats.downloadSpeed),
-            ConnectedGreen, Modifier.weight(1f))
-        CompactTrafficValue(Icons.Default.ArrowUpward, "Upload", formatSpeed(stats.uploadSpeed),
-            CurrentAccent, Modifier.weight(1f))
-        CompactTrafficValue(Icons.Default.DataUsage, "Total data",
-            formatDataSize(stats.totalDownloaded + stats.totalUploaded), CurrentTextSecondary, Modifier.weight(1f))
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(CurrentCard)
+            .border(1.dp, CurrentAccent.copy(alpha = 0.24f), RoundedCornerShape(16.dp))
+            .appClickable(onClickLabel = "Traffic details") { showDetails = true }
+            .padding(horizontal = 8.dp, vertical = 7.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        CompactTrafficValue(
+            Icons.Default.ArrowDownward, "Download", formatSpeed(stats.downloadSpeed),
+            ConnectedGreen, Modifier.weight(1f, fill = false)
+        )
+        Spacer(Modifier.width(4.dp))
+        CompactTrafficValue(
+            Icons.Default.ArrowUpward, "Upload", formatSpeed(stats.uploadSpeed),
+            CurrentAccent, Modifier.weight(1f, fill = false)
+        )
+        Spacer(Modifier.width(4.dp))
+        // Highlighted bold pill so session data usage stands out clearly on the same single row.
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(CurrentAccent.copy(alpha = 0.16f))
+                .border(1.dp, CurrentAccent.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                .padding(horizontal = 7.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally)
+        ) {
+            Icon(
+                Icons.Default.DataUsage,
+                contentDescription = "Total data",
+                tint = CurrentAccent,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = formatDataSize(stats.totalDownloaded + stats.totalUploaded),
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontSize = 12.5.sp,
+                    letterSpacing = (-0.2).sp
+                ),
+                fontWeight = FontWeight.ExtraBold,
+                color = CurrentTextPrimary,
+                maxLines = 1,
+                softWrap = false,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+            )
+        }
     }
     if (showDetails) AlertDialog(
         onDismissRequest = { showDetails = false },
-        title = { Text("Traffic for this connection") },
+        containerColor = CurrentCard,
+        title = {
+            Text(
+                "Traffic for this connection",
+                fontWeight = FontWeight.Bold,
+                color = CurrentTextPrimary
+            )
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                TrafficDetail("Downloaded", stats.totalDownloaded)
-                TrafficDetail("Uploaded", stats.totalUploaded)
-                TrafficDetail("Total", stats.totalDownloaded + stats.totalUploaded)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                TrafficDetail("Downloaded", stats.totalDownloaded, ConnectedGreen)
+                TrafficDetail("Uploaded", stats.totalUploaded, CurrentAccent)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(CurrentAccent.copy(alpha = 0.14f))
+                        .border(1.dp, CurrentAccent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Total", fontWeight = FontWeight.Bold, color = CurrentTextPrimary)
+                    Text(
+                        formatDataSize(stats.totalDownloaded + stats.totalUploaded),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = CurrentAccent
+                    )
+                }
             }
         },
         confirmButton = { TextButton(onClick = { showDetails = false }) { Text("Close") } }
@@ -91,20 +157,39 @@ fun CompactTrafficRow(stats: ConnectionStats, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun TrafficDetail(label: String, bytes: Long) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label)
-        Text(formatDataSize(bytes), fontWeight = FontWeight.SemiBold)
+private fun TrafficDetail(
+    label: String,
+    bytes: Long,
+    accent: androidx.compose.ui.graphics.Color = CurrentTextPrimary
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(CurrentSurfaceVariant)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, color = CurrentTextSecondary)
+        Text(formatDataSize(bytes), fontWeight = FontWeight.Bold, color = accent)
     }
 }
 
 @Composable
 private fun CompactTrafficValue(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String,
                                 value: String, color: androidx.compose.ui.graphics.Color, modifier: Modifier) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-        Icon(icon, contentDescription = label, tint = color, modifier = Modifier.size(14.dp))
-        Text(value, style = MaterialTheme.typography.labelMedium, color = CurrentTextPrimary,
-            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        Icon(icon, contentDescription = label, tint = color, modifier = Modifier.size(13.dp))
+        Text(
+            value,
+            style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.5.sp, letterSpacing = (-0.2).sp),
+            fontWeight = FontWeight.SemiBold,
+            color = CurrentTextPrimary,
+            maxLines = 1,
+            softWrap = false,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+        )
     }
 }
 

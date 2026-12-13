@@ -16,3 +16,4 @@ key.properties
 /store-assets/privacy-live.html
 /store-assets/release-smoke.png
 .env*
+/app/src/main/jniLibs/*/libxray.so

@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import com.vpnapp.data.*
 import com.vpnapp.vpn.TunnelPreferences
 import com.vpnapp.vpn.VpnConnectionService
+import com.vpnapp.vpn.xray.VpnCoreEngine
+import com.vpnapp.vpn.xray.VpnCoreMode
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -102,6 +104,14 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
     private val _forceXhttpStreamUp = MutableStateFlow(application.getSharedPreferences("vpn_app_prefs", 0)
         .getBoolean(XHttpModePolicy.PREFERENCE_KEY, true))
     val forceXhttpStreamUp: StateFlow<Boolean> = _forceXhttpStreamUp.asStateFlow()
+
+    private val _coreEngineMode = MutableStateFlow(VpnCoreEngine.readMode(application))
+    val coreEngineMode: StateFlow<VpnCoreMode> = _coreEngineMode.asStateFlow()
+
+    fun setCoreEngineMode(mode: VpnCoreMode) {
+        _coreEngineMode.value = mode
+        VpnCoreEngine.saveMode(getApplication(), mode)
+    }
     
     // Split Tunneling - excluded apps
     private val _excludedApps = MutableStateFlow<List<String>>(emptyList())
@@ -750,7 +760,15 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
     }
 
     // Called by MainActivity when Broadcast received
-    fun updateConnectionStatus(status: String?, privateIp: String?, serverIp: String?, mtu: Int = 1400, message: String? = null, closedWorkerPid: Int = 0) {
+    fun updateConnectionStatus(
+        status: String?,
+        privateIp: String?,
+        serverIp: String?,
+        mtu: Int = 1400,
+        message: String? = null,
+        closedWorkerPid: Int = 0,
+        activeCore: String = ""
+    ) {
         val profile = _connectionInfo.value.profile ?: _selectedProfile.value
             ?: VpnProfile(id = "system", name = "System", serverAddress = "")
         
@@ -758,7 +776,12 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
             "CONNECTED" -> {
                 if (_connectionInfo.value.state == ConnectionState.DISCONNECTING) return
                 disconnectConfirmationJob?.cancel()
-                if (_connectionInfo.value.state == ConnectionState.CONNECTED) return
+                if (_connectionInfo.value.state == ConnectionState.CONNECTED) {
+                    if (activeCore.isNotBlank() && _connectionInfo.value.stats.activeCore != activeCore) {
+                        _connectionInfo.update { it.copy(stats = it.stats.copy(activeCore = activeCore)) }
+                    }
+                    return
+                }
                 probeNetwork = tunnelNetwork()
                 trafficRates.reset()
                 connectionGeneration++
@@ -770,11 +793,18 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
                 _connectionInfo.update { 
                     it.copy(
                         state = ConnectionState.CONNECTED,
-                        stats = ConnectionStats(privateIp = pIp, publicIp = "Checking...", mtu = mtu, originalIp = it.stats.originalIp)
+                        stats = ConnectionStats(
+                            privateIp = pIp,
+                            publicIp = "Checking...",
+                            mtu = mtu,
+                            originalIp = it.stats.originalIp,
+                            activeCore = activeCore
+                        )
                     )
                 }
                 
-                addLog(profile.id, profile.name, LogLevel.SUCCESS, "Connected! IP: $pIp, MTU: $mtu")
+                val coreNote = if (activeCore.isNotBlank()) " · Core: $activeCore" else ""
+                addLog(profile.id, profile.name, LogLevel.SUCCESS, "Connected! IP: $pIp, MTU: $mtu$coreNote")
                 
                 // Update last connected time
                 _profiles.update { profiles ->

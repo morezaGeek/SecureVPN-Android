@@ -23,7 +23,7 @@ object SingBoxConfigGenerator {
      * Resolve domain to IP address to avoid DNS resolution issues inside sing-box's Go runtime.
      * The Go runtime cannot resolve domains properly when VPN is active, even with app exclusion.
      */
-    private fun resolveServerAddress(address: String, context: Context, preferIpv6: Boolean): String {
+    internal fun resolveServerAddress(address: String, context: Context, preferIpv6: Boolean): String {
         return try {
             val connectivity = context.getSystemService(android.net.ConnectivityManager::class.java)
             val network = connectivity.allNetworks.firstOrNull {
@@ -44,7 +44,13 @@ object SingBoxConfigGenerator {
         }
     }
 
-    fun generate(profile: VpnProfile, context: Context, probe: ProbeEndpoint? = null, runtimeDns: TunnelDnsSettings? = null): String {
+    fun generate(
+        profile: VpnProfile,
+        context: Context,
+        probe: ProbeEndpoint? = null,
+        runtimeDns: TunnelDnsSettings? = null,
+        upstreamSocksPort: Int? = null
+    ): String {
         val config = JSONObject()
         val dns = runtimeDns ?: TunnelDnsSettings.fromPreferences(context.getSharedPreferences("vpn_app_prefs", 0))
         val fakeIp = dns.fakeIp
@@ -192,8 +198,26 @@ object SingBoxConfigGenerator {
             })
         })
 
-        // Outbounds - use resolvedProfile with pre-resolved IP address
-        if (profile.protocol == VpnProtocol.OPENCONNECT) {
+        // Outbounds - use resolvedProfile with pre-resolved IP address (or Xray local SOCKS5 bridge)
+        if (upstreamSocksPort != null) {
+            config.put("outbounds", JSONArray().apply {
+                put(JSONObject().apply {
+                    put("tag", "proxy")
+                    put("type", "socks")
+                    put("server", "127.0.0.1")
+                    put("server_port", upstreamSocksPort)
+                    put("version", "5")
+                })
+                put(JSONObject().apply {
+                    put("type", "direct")
+                    put("tag", "direct")
+                })
+                put(JSONObject().apply {
+                    put("type", "block")
+                    put("tag", "block")
+                })
+            })
+        } else if (profile.protocol == VpnProtocol.OPENCONNECT) {
             config.put("endpoints", JSONArray().put(JSONObject().apply {
                 put("type", "openconnect"); put("tag", "proxy"); put("system", false)
                 val host = resolvedProfile.serverAddress.let { if (it.contains(":")) "[$it]" else it }
@@ -212,6 +236,7 @@ object SingBoxConfigGenerator {
         } else config.put("outbounds", buildOutbounds(resolvedProfile))
 
         // Route configuration
+        val isL3OpenConnect = upstreamSocksPort == null && profile.protocol == VpnProtocol.OPENCONNECT
         config.put("route", JSONObject().apply {
             put("auto_detect_interface", true)
             put("override_android_vpn", true)
@@ -219,6 +244,24 @@ object SingBoxConfigGenerator {
             put("final", "proxy")
             put("rules", JSONArray().apply {
                 if (!preferIpv6) put(JSONObject().put("ip_version", 6).put("action", "reject"))
+                // Route app-probe (GeoIP, Ping, and LAN/Hotspot proxy sharing) BEFORE sniff so
+                // non-HTTP streams never stall on sniff. For proxy-protocol outbounds, send domains
+                // straight to the proxy outbound (remote DNS); for L3 OpenConnect, resolve via
+                // proxy-dns (through the OpenConnect tunnel) first even when FakeIP is enabled.
+                if (probe != null) {
+                    if (isL3OpenConnect) {
+                        put(JSONObject().apply {
+                            put("inbound", JSONArray().put("app-probe"))
+                            put("action", "resolve")
+                            put("server", "proxy-dns")
+                            put("strategy", dnsStrategy)
+                        })
+                    }
+                    put(JSONObject().apply {
+                        put("inbound", JSONArray().put("app-probe"))
+                        put("outbound", "proxy")
+                    })
+                }
                 put(JSONObject().apply {
                     put("action", "sniff")
                     put("sniffer", JSONArray().apply {
@@ -240,10 +283,6 @@ object SingBoxConfigGenerator {
                 if (!fakeIp) put(JSONObject().apply {
                     put("action", "resolve")
                     put("strategy", dnsStrategy)
-                })
-                if (probe != null) put(JSONObject().apply {
-                    put("inbound", JSONArray().put("app-probe"))
-                    put("outbound", "proxy")
                 })
                 // Core sockets are protected by PlatformInterface.autoDetectInterfaceControl.
                 // Client traffic must not bypass just because its destination shares the VPN

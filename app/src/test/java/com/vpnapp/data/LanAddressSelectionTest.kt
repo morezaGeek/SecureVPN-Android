@@ -34,7 +34,7 @@ class LanAddressSelectionTest {
     }
 
     @Test fun usbEthernetBluetoothAndBridgeLanNamesAreRecognized() {
-        val names = listOf("eth0", "rndis0", "usb0", "bnep0", "bridge0", "br0", "br-lan")
+        val names = listOf("eth0", "rndis0", "usb0", "bnep0", "bridge0", "br0", "br-lan", "softap0", "ncm0", "tether0", "p2p-wlan0-0")
         val expected = names.indices.map { "192.168.${it + 1}.1" }
         assertEquals(expected, LanAddressSelection.addresses(emptyList(), names.mapIndexed { index, name -> iface(name, expected[index]) }))
     }

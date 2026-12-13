@@ -73,6 +73,7 @@ class SingBoxEngine(
 
     private var commandServer: CommandServer? = null
     private var probeEndpoint: ProbeEndpoint? = null
+    private var xrayUpstreamPort: Int? = null
     private val isRunning = AtomicBoolean(false)
     
     // Store the interface update listener for sing-box to know about network changes
@@ -84,20 +85,24 @@ class SingBoxEngine(
      * Start sing-box service with the given profile
      */
     @Synchronized
-    fun start(profile: VpnProfile) {
-        protectOpenConnectSockets = profile.protocol == com.vpnapp.data.VpnProtocol.OPENCONNECT
+    fun start(profile: VpnProfile, upstreamSocksPort: Int? = null) {
+        protectOpenConnectSockets = upstreamSocksPort == null && profile.protocol == com.vpnapp.data.VpnProtocol.OPENCONNECT
+        xrayUpstreamPort = upstreamSocksPort
         if (isRunning.getAndSet(true)) {
             callback.onError("Already running")
             return
         }
 
         try {
-            callback.onLog("Generating sing-box configuration...")
+            callback.onLog(
+                if (upstreamSocksPort != null) "Generating sing-box TUN bridge configuration (Xray upstream :$upstreamSocksPort)..."
+                else "Generating sing-box configuration..."
+            )
             
             // Generate configuration
             val probe = ProbeEndpoint.create()
             probeEndpoint = probe
-            val config = SingBoxConfigGenerator.generate(profile, context, probe, runtimeDns)
+            val config = SingBoxConfigGenerator.generate(profile, context, probe, runtimeDns, upstreamSocksPort)
             logDnsMode()
             
             // Save to file for debugging purposes
@@ -155,7 +160,7 @@ class SingBoxEngine(
     @Synchronized
     fun reloadRouting(profile: VpnProfile) {
         check(isRunning.get()) { "Sing-box is not running" }
-        val config = SingBoxConfigGenerator.generate(profile, context, probeEndpoint, runtimeDns)
+        val config = SingBoxConfigGenerator.generate(profile, context, probeEndpoint, runtimeDns, xrayUpstreamPort)
         val server = checkNotNull(commandServer) { "Sing-box command server is unavailable" }
         synchronized(trafficLock) { trafficGeneration++ }
         trafficClient?.disconnect();trafficClient=null
@@ -743,6 +748,10 @@ class SingBoxEngine(
 
     override fun tailscaleHostname(): String {
         return ""
+    }
+
+    override fun underAppStore(): Boolean {
+        return false
     }
 
     override fun underNetworkExtension(): Boolean {

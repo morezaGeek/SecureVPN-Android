@@ -24,7 +24,8 @@ internal class LanProxyServer(
     private val resolveHost: (String) -> InetAddress,
     private val prepareClient: (Socket) -> Boolean = { true },
     listenAddress: InetSocketAddress = InetSocketAddress("0.0.0.0", settings.port),
-    private val connectTarget: ((String, Int) -> Socket)? = null
+    private val connectTarget: ((String, Int) -> Socket)? = null,
+    private val prepareListener: (ServerSocket) -> Unit = {}
 ) : Closeable {
     private val closed = AtomicBoolean(false)
     private val executor = Executors.newCachedThreadPool()
@@ -39,6 +40,7 @@ internal class LanProxyServer(
     private val listener = ServerSocket().apply {
         settings.validated()
         reuseAddress = true
+        runCatching { prepareListener(this) }
         bind(listenAddress)
     }
     val port: Int get() = listener.localPort
@@ -193,16 +195,26 @@ internal class LanProxyServer(
         upstream.use { remote ->
             try {
                 runCatching { remote.tcpNoDelay = true }
-                client.soTimeout = 120000
-                remote.soTimeout = 120000
-                executor.execute {
-                    runCatching {
+                // Once tunnelled, disable read timeouts so long downloads / idle streams are never dropped.
+                runCatching { client.soTimeout = 0 }
+                runCatching { remote.soTimeout = 0 }
+                val uploadTask = executor.submit {
+                    val uploadFailed = runCatching {
                         input.copyTo(remote.getOutputStream())
-                        remote.shutdownOutput()
-                    }.onFailure { runCatching { remote.close() } }
+                    }.isFailure
+                    if (uploadFailed) {
+                        runCatching { remote.close() }
+                    } else {
+                        runCatching { remote.shutdownOutput() }
+                    }
                 }
-                remote.getInputStream().copyTo(output)
-                output.flush()
+                try {
+                    remote.getInputStream().copyTo(output)
+                    runCatching { output.flush() }
+                    runCatching { client.shutdownOutput() }
+                } finally {
+                    uploadTask.cancel(false)
+                }
             } finally { sockets.remove(remote) }
         }
     }
@@ -285,18 +297,13 @@ internal class LanProxyServer(
         val lines = header.toString().split("\r\n")
         val request = lines.first().split(' ', limit = 3)
         val connect = request.firstOrNull().equals("CONNECT", true)
-        val uri = runCatching {
-            require(request.size == 3 && request[2].startsWith("HTTP/1."))
-            URI(if (connect) "https://" + request[1] else request[1]).also {
-                require(it.host != null && it.rawUserInfo == null && (connect || it.scheme.equals("http", true)))
-            }
-        }.getOrElse {
+        val parsed = parseHttpProxyTarget(request, connect) ?: run {
             lastError = "Client sent an invalid HTTP proxy request. Use Manual/HTTP proxy settings."
             httpError(output, "400 Bad Request", "Use this address as an HTTP proxy.")
             return null
         }
-        val cleanHost = uri.host.removeSurrounding("[", "]")
-        val upstream = try { target(cleanHost, if (uri.port != -1) uri.port else if (connect) 443 else 80) }
+        val (cleanHost, targetPort, requestPath) = parsed
+        val upstream = try { target(cleanHost, targetPort) }
         catch (_: Exception) {
             httpError(output, "502 Bad Gateway", "The VPN could not reach the destination.")
             return null
@@ -304,14 +311,15 @@ internal class LanProxyServer(
         try {
             if (connect) output.write("HTTP/1.1 200 Connection Established\r\n\r\n".toByteArray(Charsets.US_ASCII))
             else {
-                val path = uri.rawPath.orEmpty().ifEmpty { "/" } + (uri.rawQuery?.let { "?$it" } ?: "")
                 val forwarded = lines.drop(1).filter {
                     it.isNotEmpty() && !it.startsWith("Proxy-", true) && !it.startsWith("Connection:", true)
                 }
-                upstream.getOutputStream().write(
-                    ("${request[0]} $path ${request[2]}\r\n" +
-                        forwarded.joinToString("\r\n") + "\r\nConnection: close\r\n\r\n").toByteArray(Charsets.ISO_8859_1)
-                )
+                val headerBlock = buildString {
+                    append("${request[0]} $requestPath ${request[2]}\r\n")
+                    forwarded.forEach { append(it).append("\r\n") }
+                    append("Connection: close\r\n\r\n")
+                }
+                upstream.getOutputStream().write(headerBlock.toByteArray(Charsets.ISO_8859_1))
                 upstream.getOutputStream().flush()
             }
             output.flush()
@@ -321,6 +329,70 @@ internal class LanProxyServer(
             upstream.close()
             throw error
         }
+    }
+
+    private fun parseHttpProxyTarget(request: List<String>, connect: Boolean): Triple<String, Int, String>? {
+        if (request.size != 3 || !request[2].startsWith("HTTP/1.")) return null
+        val target = request[1].trim()
+        if (target.isEmpty() || '@' in target.substringBefore('/')) return null
+        if (connect) {
+            // Direct host:port parser so hostnames with underscores or IPv6 literals never fail java.net.URI.
+            val host: String
+            val port: Int
+            if (target.startsWith("[")) {
+                val close = target.indexOf(']')
+                if (close <= 1) return null
+                host = target.substring(1, close)
+                val rest = target.substring(close + 1)
+                port = when {
+                    rest.isEmpty() -> 443
+                    rest.startsWith(":") -> rest.substring(1).toIntOrNull() ?: return null
+                    else -> return null
+                }
+            } else {
+                val colon = target.lastIndexOf(':')
+                if (colon > 0) {
+                    host = target.substring(0, colon)
+                    port = target.substring(colon + 1).toIntOrNull() ?: return null
+                } else {
+                    host = target
+                    port = 443
+                }
+            }
+            if (host.isBlank() || port !in 1..65535 || '/' in host || ' ' in host) return null
+            return Triple(host, port, "/")
+        }
+
+        if (!target.startsWith("http://", ignoreCase = true)) return null
+        val withoutScheme = target.substring(7)
+        val slash = withoutScheme.indexOf('/')
+        val authority = if (slash >= 0) withoutScheme.substring(0, slash) else withoutScheme
+        val path = if (slash >= 0) withoutScheme.substring(slash) else "/"
+        if (authority.isEmpty() || '@' in authority) return null
+        val host: String
+        val port: Int
+        if (authority.startsWith("[")) {
+            val close = authority.indexOf(']')
+            if (close <= 1) return null
+            host = authority.substring(1, close)
+            val rest = authority.substring(close + 1)
+            port = when {
+                rest.isEmpty() -> 80
+                rest.startsWith(":") -> rest.substring(1).toIntOrNull() ?: return null
+                else -> return null
+            }
+        } else {
+            val colon = authority.lastIndexOf(':')
+            if (colon > 0) {
+                host = authority.substring(0, colon)
+                port = authority.substring(colon + 1).toIntOrNull() ?: return null
+            } else {
+                host = authority
+                port = 80
+            }
+        }
+        if (host.isBlank() || port !in 1..65535 || ' ' in host) return null
+        return Triple(host, port, path.ifEmpty { "/" })
     }
 
     private fun httpError(output: OutputStream, status: String, message: String) {

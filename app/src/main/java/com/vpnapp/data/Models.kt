@@ -134,7 +134,8 @@ data class ConnectionStats(
     val countryName: String? = null, // GeoIP Country Name
     val mtu: Int = 1100,             // Current MTU
     val transportProtocol: String = "TCP", // e.g., "TCP" or "UDP/DTLS"
-    val ping: Long = -1L             // Ping/Latency in ms (-1 if not tested)
+    val ping: Long = -1L,            // Ping/Latency in ms (-1 if not tested)
+    val activeCore: String = ""      // Active VPN engine label (e.g. sing-box 1.14.9-lx.55 or Xray-core 26.11.9)
 )
 
 // Current VPN connection state

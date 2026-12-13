@@ -257,6 +257,8 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
             putExtra("bypass_iran", viewModel.bypassIran.value)
             // Pass bypass Private IPs setting
             putExtra("bypass_private_ips", viewModel.bypassPrivateIps.value)
+            // Pass selected VPN core engine mode (Auto / sing-box / Xray-core)
+            putExtra(VpnConnectionService.EXTRA_CORE_ENGINE, viewModel.coreEngineMode.value.key)
         }
         context.startService(intent)
     }
@@ -291,6 +293,7 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
                     val mtu = intent.getIntExtra(VpnConnectionService.EXTRA_MTU, 1400)
                     val message = intent.getStringExtra("message")
                     val profileName = intent.getStringExtra(VpnConnectionService.EXTRA_PROFILE_NAME)
+                    val activeCore = intent.getStringExtra(VpnConnectionService.EXTRA_ACTIVE_CORE) ?: ""
                     
                     // If connected and profile name is provided, restore the correct profile selection
                     if (status == "CONNECTED" && profileName != null) {
@@ -300,7 +303,7 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
                     }
                     
                     viewModel.updateConnectionStatus(status, privateIp, serverIp, mtu, message,
-                        intent.getIntExtra("closed_worker_pid", 0))
+                        intent.getIntExtra("closed_worker_pid", 0), activeCore)
                 } else if (intent.action == VpnConnectionService.ACTION_VPN_STATS) {
                     val rx = intent.getLongExtra(VpnConnectionService.EXTRA_RX_BYTES, 0L)
                     val tx = intent.getLongExtra(VpnConnectionService.EXTRA_TX_BYTES, 0L)
@@ -504,6 +507,7 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
             val bypassIran by viewModel.bypassIran.collectAsStateWithLifecycle()
             val bypassPrivateIps by viewModel.bypassPrivateIps.collectAsStateWithLifecycle()
             val forceXhttpStreamUp by viewModel.forceXhttpStreamUp.collectAsStateWithLifecycle()
+            val coreEngineMode by viewModel.coreEngineMode.collectAsStateWithLifecycle()
             
             SettingsScreen(
                 bufferSize = bufferSize,
@@ -512,6 +516,8 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
                 onMtuSizeChange = viewModel::setMtuSize,
                 v2rayMtuSize = v2rayMtuSize,
                 onV2RayMtuSizeChange = viewModel::setV2RayMtuSize,
+                coreEngineMode = coreEngineMode,
+                onCoreEngineModeChange = viewModel::setCoreEngineMode,
                 tunnelDnsUrl = tunnelDnsUrl,
                 useFakeIp = useFakeIp,
                 useLegacyServerDns = useLegacyServerDns,

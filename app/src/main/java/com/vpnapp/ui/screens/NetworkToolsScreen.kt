@@ -107,6 +107,16 @@ fun NetworkToolsScreen(alwaysOn: Boolean, lockdown: Boolean, connected: Boolean,
         onDispose { context.unregisterReceiver(receiver) }
     }
 
+    LaunchedEffect(owner, connected, share.enabled) {
+        if (!connected || !share.enabled) return@LaunchedEffect
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                kotlinx.coroutines.delay(2500)
+                requestStatus()
+            }
+        }
+    }
+
     fun save(enabled: Boolean, applyEdits: Boolean = true) {
         runCatching {
             val settings = if (applyEdits) {
