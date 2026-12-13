@@ -22,7 +22,10 @@ import androidx.compose.ui.unit.sp
 import com.vpnapp.data.AuthType
 import com.vpnapp.data.VpnProfile
 import com.vpnapp.data.VpnProtocol
+import com.vpnapp.ui.components.appClickable
 import com.vpnapp.ui.theme.*
+import com.vpnapp.ui.tv.tvFocusHighlight
+import com.vpnapp.ui.tv.tvTextFieldNavigation
 import com.vpnapp.data.V2RayLinkParser
 import androidx.compose.ui.platform.LocalClipboardManager // Import Clipboard
 import androidx.compose.ui.text.AnnotatedString
@@ -136,7 +139,10 @@ fun AddEditProfileScreen(
                 )
             },
             navigationIcon = {
-                IconButton(onClick = onNavigateBack) {
+                IconButton(
+                    onClick = onNavigateBack,
+                    modifier = Modifier.tvFocusHighlight(androidx.compose.foundation.shape.CircleShape)
+                ) {
                     Icon(
                         imageVector = Icons.Default.ArrowBack,
                         contentDescription = "Back",
@@ -191,7 +197,8 @@ fun AddEditProfileScreen(
                         )
                         onSave(profile)
                     },
-                    enabled = isValid
+                    enabled = isValid,
+                    modifier = Modifier.tvFocusHighlight(RoundedCornerShape(20.dp))
                 ) {
                     Text(
                         "Save",
@@ -306,30 +313,32 @@ fun AddEditProfileScreen(
             // Profile Name (Required)
             OutlinedTextField(
                 value = name,
-                onValueChange = { name = it },
+                onValueChange = { name = it.replace("\n", "").replace("\r", "") },
                 label = { Text("Profile Name *") },
                 placeholder = { Text("My VPN Server") },
                 leadingIcon = {
                     Icon(Icons.Default.Badge, contentDescription = null, tint = CurrentAccent)
                 },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().tvTextFieldNavigation(),
                 shape = RoundedCornerShape(20.dp),
                 colors = textFieldColors(),
+                keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Next),
                 singleLine = true
             )
             
             // Server Address (Required)
             OutlinedTextField(
                 value = serverAddress,
-                onValueChange = { serverAddress = it },
+                onValueChange = { serverAddress = it.replace("\n", "").replace("\r", "") },
                 label = { Text("Server Address *") },
                 placeholder = { Text("vpn.example.com or 192.168.1.1") },
                 leadingIcon = {
                     Icon(Icons.Default.Dns, contentDescription = null, tint = CurrentAccent)
                 },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().tvTextFieldNavigation(),
                 shape = RoundedCornerShape(20.dp),
                 colors = textFieldColors(),
+                keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Next),
                 singleLine = true
             )
             
@@ -342,10 +351,13 @@ fun AddEditProfileScreen(
                 leadingIcon = {
                     Icon(Icons.Default.Numbers, contentDescription = null, tint = CurrentAccent)
                 },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().tvTextFieldNavigation(),
                 shape = RoundedCornerShape(20.dp),
                 colors = textFieldColors(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number,
+                    imeAction = androidx.compose.ui.text.input.ImeAction.Next
+                ),
                 singleLine = true
             )
             
@@ -372,6 +384,7 @@ fun AddEditProfileScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .appClickable { protocol = proto }
                                 .padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -417,7 +430,7 @@ fun AddEditProfileScreen(
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = DarkCard)
+                    colors = CardDefaults.cardColors(containerColor = CurrentCard)
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
@@ -425,13 +438,13 @@ fun AddEditProfileScreen(
                     ) {
                         OutlinedTextField(
                             value = v2rayImportText,
-                            onValueChange = { v2rayImportText = it },
+                            onValueChange = { v2rayImportText = it.replace("\n", "").replace("\r", "") },
                             label = { Text("Configuration / Link") },
                             placeholder = { Text("vless://... or vmess://...") },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().tvTextFieldNavigation(),
                             colors = textFieldColors(),
-                            singleLine = false,
-                            maxLines = 3
+                            keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+                            singleLine = true
                         )
                         
                         Row(

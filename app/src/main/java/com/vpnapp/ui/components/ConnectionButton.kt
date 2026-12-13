@@ -58,7 +58,7 @@ fun ConnectionButton(
     val busy = connectionState == ConnectionState.CONNECTING ||
         connectionState == ConnectionState.DISCONNECTING
     val dark = isAppInDarkTheme()
-    val focusHaloColor = if (dark) Color.White else CurrentAccent
+    val focusHaloColor = if (dark) Color.White else Color(0xFF0D47A1)
     val buttonBrush = remember(dark) {
         Brush.radialGradient(if (dark) listOf(DarkSurfaceVariant, DarkCard, DarkSurface)
             else listOf(LightSurfaceVariant, LightCard, LightSurface))

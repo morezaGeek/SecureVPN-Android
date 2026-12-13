@@ -35,6 +35,7 @@ import com.vpnapp.data.ConnectionState
 import com.vpnapp.data.VpnProfile
 import com.vpnapp.data.VpnProtocol
 import com.vpnapp.ui.theme.*
+import com.vpnapp.ui.tv.tvFocusHighlight
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -56,7 +57,7 @@ fun ProfileCard(
     val focused by interactionSource.collectIsFocusedAsState()
     val borderColor by animateColorAsState(
         targetValue = when {
-            focused -> if (dark) Color.White else CurrentAccent
+            focused -> if (dark) Color.White else Color(0xFF0D47A1)
             isActionTarget -> ink
             isSelected && connectionState == ConnectionState.CONNECTED -> StatusConnected
             isSelected && connectionState == ConnectionState.CONNECTING -> StatusConnecting
@@ -67,7 +68,7 @@ fun ProfileCard(
     )
     val surfaceColor = when {
         focused && dark -> Color(0xFF182226)
-        focused -> Color(0xFFEAF4F4)
+        focused -> Color(0xFFDCEBFF)
         dark -> Color.Black
         else -> Color.White
     }
@@ -184,7 +185,10 @@ fun ProfileCard(
                 }
             }
             if (showActionsButton) {
-                IconButton(onClick = onShowActions) {
+                IconButton(
+                    onClick = onShowActions,
+                    modifier = Modifier.tvFocusHighlight(androidx.compose.foundation.shape.CircleShape)
+                ) {
                     Icon(
                         imageVector = Icons.Default.MoreVert,
                         contentDescription = "Profile actions for ${profile.name}",

@@ -42,6 +42,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.vpnapp.ui.theme.*
+import com.vpnapp.ui.tv.tvFocusHighlight
+import com.vpnapp.ui.tv.tvTextFieldNavigation
 import com.vpnapp.util.LocalNetworkInfo
 import com.vpnapp.vpn.LanProxyProtocol
 import com.vpnapp.vpn.LanProxyStatus
@@ -168,7 +170,10 @@ fun NetworkToolsScreen(alwaysOn: Boolean, lockdown: Boolean, connected: Boolean,
             TopAppBar(
                 title = { Text("Network tools") },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.tvFocusHighlight(CircleShape)
+                    ) {
                         Icon(Icons.Default.ArrowBack, "Back")
                     }
                 },
@@ -437,7 +442,7 @@ fun NetworkToolsScreen(alwaysOn: Boolean, lockdown: Boolean, connected: Boolean,
                                         label = { Text("SOCKS5 username") },
                                         singleLine = true,
                                         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
-                                        modifier = Modifier.fillMaxWidth().testTag("lan_username")
+                                        modifier = Modifier.fillMaxWidth().testTag("lan_username").tvTextFieldNavigation()
                                     )
                                     OutlinedTextField(
                                         value = password,
@@ -457,7 +462,7 @@ fun NetworkToolsScreen(alwaysOn: Boolean, lockdown: Boolean, connected: Boolean,
                                                 )
                                             }
                                         },
-                                        modifier = Modifier.fillMaxWidth().testTag("lan_password")
+                                        modifier = Modifier.fillMaxWidth().testTag("lan_password").tvTextFieldNavigation()
                                     )
                                 }
                             }
@@ -468,7 +473,7 @@ fun NetworkToolsScreen(alwaysOn: Boolean, lockdown: Boolean, connected: Boolean,
                                 label = { Text("Proxy port · 1024–65535") },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                modifier = Modifier.fillMaxWidth().testTag("lan_port")
+                                modifier = Modifier.fillMaxWidth().testTag("lan_port").tvTextFieldNavigation()
                             )
 
                             Row(

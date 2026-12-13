@@ -17,6 +17,8 @@ import com.vpnapp.BuildConfig
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -29,8 +31,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.semantics.contentDescription
@@ -40,6 +44,8 @@ import com.vpnapp.ui.components.*
 import com.vpnapp.ui.theme.*
 import com.vpnapp.ui.tv.rememberHasCamera
 import com.vpnapp.ui.tv.rememberIsTv
+import com.vpnapp.ui.tv.tvFocusHighlight
+import com.vpnapp.ui.tv.tvTextFieldNavigation
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -108,12 +114,20 @@ fun HomeScreen(
     
     // Extract connection state ONCE to prevent full object comparison triggering recomposition
     val connectionState = connectionInfo.state
+    val context = LocalContext.current
     val isTv = rememberIsTv()
     val hasCamera = rememberHasCamera()
     val connectFocusRequester = remember { FocusRequester() }
-    LaunchedEffect(isTv) {
+    val addProfileFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(isTv, profiles.isEmpty()) {
         if (isTv) {
-            runCatching { connectFocusRequester.requestFocus() }
+            runCatching {
+                if (profiles.isEmpty() && connectionState != ConnectionState.CONNECTED) {
+                    addProfileFocusRequester.requestFocus()
+                } else {
+                    connectFocusRequester.requestFocus()
+                }
+            }
         }
     }
     
@@ -175,6 +189,7 @@ fun HomeScreen(
                         if (updateVersion != null) {
                             OutlinedButton(
                                 onClick = onOpenUpdate,
+                                modifier = Modifier.tvFocusHighlight(RoundedCornerShape(20.dp)),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                             ) {
                                 Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(14.dp))
@@ -261,7 +276,9 @@ fun HomeScreen(
                     ) {
                         OutlinedButton(
                             onClick = onNavigateToSettings,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .tvFocusHighlight(RoundedCornerShape(24.dp)),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
                         ) {
                             Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -270,7 +287,9 @@ fun HomeScreen(
                         }
                         OutlinedButton(
                             onClick = onNavigateToLogs,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .tvFocusHighlight(RoundedCornerShape(24.dp)),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
                         ) {
                             Icon(Icons.Default.Article, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -279,7 +298,9 @@ fun HomeScreen(
                         }
                         OutlinedButton(
                             onClick = onUsageHistory,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .tvFocusHighlight(RoundedCornerShape(24.dp)),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
                         ) {
                             Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -307,16 +328,23 @@ fun HomeScreen(
                             fontWeight = FontWeight.SemiBold
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = onRefreshAllSubscriptions, enabled = refreshingSubscriptions.isEmpty()) {
+                            IconButton(
+                                onClick = onRefreshAllSubscriptions,
+                                enabled = refreshingSubscriptions.isEmpty(),
+                                modifier = Modifier.tvFocusHighlight(CircleShape)
+                            ) {
                                 if (refreshingSubscriptions.isNotEmpty()) {
                                     CircularProgressIndicator(Modifier.size(18.dp), color = CurrentAccent, strokeWidth = 2.dp)
                                 } else Icon(Icons.Default.Refresh, contentDescription = "Refresh subscriptions", tint = CurrentAccent)
                             }
-                            TextButton(onClick = {
-                                subUrlInput = ""
-                                subNameInput = ""
-                                showAddSubDialog = true
-                            }) {
+                            TextButton(
+                                onClick = {
+                                    subUrlInput = ""
+                                    subNameInput = ""
+                                    showAddSubDialog = true
+                                },
+                                modifier = Modifier.tvFocusHighlight(RoundedCornerShape(20.dp))
+                            ) {
                                 Icon(Icons.Default.Add, contentDescription = null, tint = CurrentAccent, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text("Add Sub", color = CurrentAccent, fontWeight = FontWeight.Medium)
@@ -327,7 +355,8 @@ fun HomeScreen(
                     androidx.compose.foundation.lazy.LazyRow(
                         state = subscriptionListState,
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(vertical = 4.dp, horizontal = 2.dp)
                     ) {
                         item {
                             FilterChip(
@@ -335,6 +364,7 @@ fun HomeScreen(
                                 onClick = { onSelectSubscription(null) },
                                 label = { Text("All") },
                                 shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.tvFocusHighlight(RoundedCornerShape(16.dp)),
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = CurrentAccent,
                                     selectedLabelColor = MaterialTheme.colorScheme.onPrimary
@@ -347,6 +377,7 @@ fun HomeScreen(
                                 onClick = { onSelectSubscription(sub.id) },
                                 label = { Text(sub.name) },
                                 shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.tvFocusHighlight(RoundedCornerShape(16.dp)),
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = CurrentAccent,
                                     selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
@@ -359,7 +390,9 @@ fun HomeScreen(
                                             subNameInput = sub.name
                                             showEditSubDialog = sub
                                         },
-                                        modifier = Modifier.size(20.dp)
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .tvFocusHighlight(CircleShape, borderWidth = 2.dp)
                                     ) {
                                         Icon(Icons.Default.Edit, contentDescription = "Edit", modifier = Modifier.size(14.dp))
                                     }
@@ -383,7 +416,10 @@ fun HomeScreen(
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box {
-                                IconButton(onClick = { showSortMenu = true }) {
+                                IconButton(
+                                    onClick = { showSortMenu = true },
+                                    modifier = Modifier.tvFocusHighlight(CircleShape)
+                                ) {
                                     Icon(Icons.Default.Sort, contentDescription = "Sort profiles", tint = CurrentAccent)
                                 }
                                 DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
@@ -391,16 +427,19 @@ fun HomeScreen(
                                         DropdownMenuItem(
                                             text = { Text(sort.label) },
                                             onClick = { onProfileSort(sort); showSortMenu = false },
-                                            trailingIcon = { if (sort == profileSort) Icon(Icons.Default.Check, "Selected") }
+                                            trailingIcon = { if (sort == profileSort) Icon(Icons.Default.Check, "Selected") },
+                                            modifier = Modifier.tvFocusHighlight(RoundedCornerShape(8.dp), focusedScale = 1.01f)
                                         )
                                     }
                                 }
                             }
                             TextButton(
                                 onClick = if (latencyTestState.isRunning) onStopLatency else onMeasureLatency,
-                                modifier = Modifier.semantics {
-                                    contentDescription = if (latencyTestState.isRunning) "Stop ping tests" else "Start ping tests"
-                                },
+                                modifier = Modifier
+                                    .tvFocusHighlight(RoundedCornerShape(20.dp))
+                                    .semantics {
+                                        contentDescription = if (latencyTestState.isRunning) "Stop ping tests" else "Start ping tests"
+                                    },
                                 enabled = latencyTestState.isRunning || connectionState !in listOf(ConnectionState.CONNECTING, ConnectionState.DISCONNECTING)
                             ) {
                                 if (latencyTestState.isRunning) CircularProgressIndicator(
@@ -413,7 +452,10 @@ fun HomeScreen(
                                     fontWeight = FontWeight.Medium
                                 )
                             }
-                            TextButton(onClick = onAddProfile) {
+                            TextButton(
+                                onClick = onAddProfile,
+                                modifier = Modifier.tvFocusHighlight(RoundedCornerShape(20.dp))
+                            ) {
                                 Icon(Icons.Default.Add, contentDescription = null, tint = CurrentAccent, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text("Add", color = CurrentAccent, fontWeight = FontWeight.Medium)
@@ -441,6 +483,9 @@ fun HomeScreen(
                                 Text("Add a VPN profile or subscription to get started", style = MaterialTheme.typography.bodyMedium, color = CurrentTextMuted)
                                 Button(
                                     onClick = onAddProfile,
+                                    modifier = Modifier
+                                        .focusRequester(addProfileFocusRequester)
+                                        .tvFocusHighlight(RoundedCornerShape(20.dp)),
                                     colors = ButtonDefaults.buttonColors(containerColor = CurrentAccent),
                                     shape = RoundedCornerShape(20.dp)
                                 ) {
@@ -885,7 +930,7 @@ fun HomeScreen(
             text = { 
                 Text(
                     "Are you sure you want to delete '${profile.name}'?",
-                    color = TextSecondary
+                    color = CurrentTextSecondary
                 )
             },
             confirmButton = {
@@ -893,23 +938,40 @@ fun HomeScreen(
                     onClick = {
                         onDeleteProfile(profile.id)
                         showDeleteDialog = null
-                    }
+                    },
+                    modifier = Modifier.tvFocusHighlight(RoundedCornerShape(20.dp))
                 ) {
                     Text("Delete", color = StatusError)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteDialog = null }) {
-                    Text("Cancel", color = TextSecondary)
+                TextButton(
+                    onClick = { showDeleteDialog = null },
+                    modifier = Modifier.tvFocusHighlight(RoundedCornerShape(20.dp))
+                ) {
+                    Text("Cancel", color = CurrentTextSecondary)
                 }
             },
-            containerColor = DarkCard,
+            containerColor = CurrentCard,
             shape = RoundedCornerShape(28.dp)
         )
     }
     
     // Add Subscription Dialog
     if (showAddSubDialog) {
+        val urlFocus = remember { FocusRequester() }
+        val nameFocus = remember { FocusRequester() }
+        val pasteFocus = remember { FocusRequester() }
+        val addBtnFocus = remember { FocusRequester() }
+        fun submitSub() {
+            if (subUrlInput.isNotBlank()) {
+                val name = subNameInput.trim().ifEmpty { null }
+                onAddSubscription(subUrlInput.trim(), name)
+                subUrlInput = ""
+                subNameInput = ""
+                showAddSubDialog = false
+            }
+        }
         AlertDialog(
             onDismissRequest = { showAddSubDialog = false },
             title = { Text("Add Subscription", color = CurrentTextPrimary) },
@@ -917,28 +979,86 @@ fun HomeScreen(
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("Name (Optional):", color = TextSecondary, style = MaterialTheme.typography.bodyMedium)
+                    Text("URL:", color = CurrentTextSecondary, style = MaterialTheme.typography.bodyMedium)
                     OutlinedTextField(
-                        value = subNameInput,
-                        onValueChange = { subNameInput = it },
-                        placeholder = { Text("My Subscription") },
-                        modifier = Modifier.fillMaxWidth(),
+                        value = subUrlInput,
+                        onValueChange = { subUrlInput = it.replace("\n", "").replace("\r", "") },
+                        placeholder = { Text("https://example.com/sub/...") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(urlFocus)
+                            .tvTextFieldNavigation(
+                                onMoveDown = { runCatching { nameFocus.requestFocus() } },
+                                onSubmit = {
+                                    if (subUrlInput.isNotBlank()) runCatching { addBtnFocus.requestFocus() }
+                                    else runCatching { nameFocus.requestFocus() }
+                                }
+                            ),
                         colors = textFieldColors(),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                        keyboardActions = KeyboardActions(
+                            onNext = { runCatching { nameFocus.requestFocus() } },
+                            onDone = {
+                                if (subUrlInput.isNotBlank()) runCatching { addBtnFocus.requestFocus() }
+                                else runCatching { nameFocus.requestFocus() }
+                            }
+                        ),
                         singleLine = true
                     )
                     Spacer(Modifier.height(4.dp))
-                    Text("URL:", color = TextSecondary, style = MaterialTheme.typography.bodyMedium)
+                    Text("Name (Optional):", color = CurrentTextSecondary, style = MaterialTheme.typography.bodyMedium)
                     OutlinedTextField(
-                        value = subUrlInput,
-                        onValueChange = { subUrlInput = it },
-                        placeholder = { Text("https://example.com/sub/...") },
-                        modifier = Modifier.fillMaxWidth(),
+                        value = subNameInput,
+                        onValueChange = { subNameInput = it.replace("\n", "").replace("\r", "") },
+                        placeholder = { Text("My Subscription") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(nameFocus)
+                            .tvTextFieldNavigation(
+                                onMoveUp = { runCatching { urlFocus.requestFocus() } },
+                                onMoveDown = { runCatching { pasteFocus.requestFocus() } },
+                                onSubmit = {
+                                    if (subUrlInput.isNotBlank()) runCatching { addBtnFocus.requestFocus() }
+                                    else runCatching { pasteFocus.requestFocus() }
+                                }
+                            ),
                         colors = textFieldColors(),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                if (subUrlInput.isNotBlank()) runCatching { addBtnFocus.requestFocus() }
+                                else runCatching { pasteFocus.requestFocus() }
+                            }
+                        ),
                         singleLine = true
                     )
+                    OutlinedButton(
+                        onClick = {
+                            val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                            val clip = clipboard?.primaryClip
+                            val clipText = if (clip != null && clip.itemCount > 0) clip.getItemAt(0).coerceToText(context)?.toString()?.trim() else null
+                            if (clipText.isNullOrBlank()) {
+                                android.widget.Toast.makeText(context, "Clipboard is empty", android.widget.Toast.LENGTH_SHORT).show()
+                            } else {
+                                subUrlInput = clipText.replace("\n", "").replace("\r", "")
+                                runCatching { addBtnFocus.requestFocus() }
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(pasteFocus)
+                            .tvFocusHighlight(RoundedCornerShape(24.dp))
+                    ) {
+                        Icon(Icons.Default.ContentPaste, contentDescription = null)
+                        Spacer(Modifier.width(8.dp)); Text("Paste URL from Clipboard")
+                    }
                     if (hasCamera) {
-                        OutlinedButton(onClick = { showAddSubDialog = false; onScanQr() },
-                            modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { showAddSubDialog = false; onScanQr() },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .tvFocusHighlight(RoundedCornerShape(24.dp))
+                        ) {
                             Icon(Icons.Default.QrCodeScanner, contentDescription = null)
                             Spacer(Modifier.width(8.dp)); Text("Scan QR")
                         }
@@ -946,33 +1066,34 @@ fun HomeScreen(
                 }
             },
             confirmButton = {
-                TextButton(
-                    onClick = {
-                        if (subUrlInput.isNotBlank()) {
-                            val name = subNameInput.trim().ifEmpty { null }
-                            onAddSubscription(subUrlInput.trim(), name)
-                            subUrlInput = ""
-                            subNameInput = ""
-                            showAddSubDialog = false
-                        }
-                    },
-                    enabled = subUrlInput.isNotBlank()
+                Button(
+                    onClick = ::submitSub,
+                    enabled = subUrlInput.isNotBlank(),
+                    modifier = Modifier
+                        .focusRequester(addBtnFocus)
+                        .tvFocusHighlight(RoundedCornerShape(20.dp))
                 ) {
-                    Text("Add", color = CurrentAccent)
+                    Text("Add")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showAddSubDialog = false; subUrlInput = ""; subNameInput = "" }) {
-                    Text("Cancel", color = TextSecondary)
+                OutlinedButton(
+                    onClick = { showAddSubDialog = false; subUrlInput = ""; subNameInput = "" },
+                    modifier = Modifier.tvFocusHighlight(RoundedCornerShape(20.dp))
+                ) {
+                    Text("Cancel", color = CurrentTextSecondary)
                 }
             },
-            containerColor = DarkCard,
+            containerColor = CurrentCard,
             shape = RoundedCornerShape(28.dp)
         )
     }
 
     // Edit Subscription Dialog
     showEditSubDialog?.let { sub ->
+        val editNameFocus = remember { FocusRequester() }
+        val editUrlFocus = remember { FocusRequester() }
+        val saveBtnFocus = remember { FocusRequester() }
         AlertDialog(
             onDismissRequest = { showEditSubDialog = null },
             title = { Text("Edit Subscription", color = CurrentTextPrimary) },
@@ -980,36 +1101,58 @@ fun HomeScreen(
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("Name:", color = TextSecondary, style = MaterialTheme.typography.bodyMedium)
+                    Text("Name:", color = CurrentTextSecondary, style = MaterialTheme.typography.bodyMedium)
                     OutlinedTextField(
                         value = subNameInput,
-                        onValueChange = { subNameInput = it },
+                        onValueChange = { subNameInput = it.replace("\n", "").replace("\r", "") },
                         placeholder = { Text("My Subscription") },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(editNameFocus)
+                            .tvTextFieldNavigation(
+                                onMoveDown = { runCatching { editUrlFocus.requestFocus() } },
+                                onSubmit = { runCatching { editUrlFocus.requestFocus() } }
+                            ),
                         colors = textFieldColors(),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                        keyboardActions = KeyboardActions(onNext = { runCatching { editUrlFocus.requestFocus() } }),
                         singleLine = true
                     )
                     Spacer(Modifier.height(4.dp))
-                    Text("URL:", color = TextSecondary, style = MaterialTheme.typography.bodyMedium)
+                    Text("URL:", color = CurrentTextSecondary, style = MaterialTheme.typography.bodyMedium)
                     OutlinedTextField(
                         value = subUrlInput,
-                        onValueChange = { subUrlInput = it },
+                        onValueChange = { subUrlInput = it.replace("\n", "").replace("\r", "") },
                         placeholder = { Text("https://example.com/sub/...") },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(editUrlFocus)
+                            .tvTextFieldNavigation(
+                                onMoveUp = { runCatching { editNameFocus.requestFocus() } },
+                                onMoveDown = { runCatching { saveBtnFocus.requestFocus() } },
+                                onSubmit = { runCatching { saveBtnFocus.requestFocus() } }
+                            ),
                         colors = textFieldColors(),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { runCatching { saveBtnFocus.requestFocus() } }),
                         singleLine = true
                     )
-                    OutlinedButton(onClick = {
-                        showEditSubDialog = null
-                        onShareSubscription(sub)
-                    }, modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = {
+                            showEditSubDialog = null
+                            onShareSubscription(sub)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tvFocusHighlight(RoundedCornerShape(24.dp))
+                    ) {
                         Icon(Icons.Default.Share, contentDescription = null)
                         Spacer(Modifier.width(8.dp)); Text("Share subscription")
                     }
                 }
             },
             confirmButton = {
-                TextButton(
+                Button(
                     onClick = {
                         if (subUrlInput.isNotBlank()) {
                             onUpdateSubscription(
@@ -1023,9 +1166,12 @@ fun HomeScreen(
                             showEditSubDialog = null
                         }
                     },
-                    enabled = subUrlInput.isNotBlank()
+                    enabled = subUrlInput.isNotBlank(),
+                    modifier = Modifier
+                        .focusRequester(saveBtnFocus)
+                        .tvFocusHighlight(RoundedCornerShape(20.dp))
                 ) {
-                    Text("Save", color = CurrentAccent)
+                    Text("Save")
                 }
             },
             dismissButton = {
@@ -1038,18 +1184,22 @@ fun HomeScreen(
                         onClick = { 
                             showEditSubDialog = null
                             showDeleteSubDialog = sub
-                        }
+                        },
+                        modifier = Modifier.tvFocusHighlight(CircleShape)
                     ) {
                         Icon(Icons.Default.Delete, contentDescription = "Delete", tint = DisconnectedRed)
                     }
                     Row {
-                        TextButton(onClick = { showEditSubDialog = null; subUrlInput = ""; subNameInput = "" }) {
-                            Text("Cancel", color = TextSecondary)
+                        OutlinedButton(
+                            onClick = { showEditSubDialog = null; subUrlInput = ""; subNameInput = "" },
+                            modifier = Modifier.tvFocusHighlight(RoundedCornerShape(20.dp))
+                        ) {
+                            Text("Cancel", color = CurrentTextSecondary)
                         }
                     }
                 }
             },
-            containerColor = DarkCard,
+            containerColor = CurrentCard,
             shape = RoundedCornerShape(28.dp)
         )
     }
@@ -1062,7 +1212,7 @@ fun HomeScreen(
             text = {
                 Text(
                     "Are you sure you want to delete '${sub.name}'? This will also delete all associated profiles.",
-                    color = TextSecondary
+                    color = CurrentTextSecondary
                 )
             },
             confirmButton = {
@@ -1070,17 +1220,21 @@ fun HomeScreen(
                     onClick = {
                         onDeleteSubscription(sub.id)
                         showDeleteSubDialog = null
-                    }
+                    },
+                    modifier = Modifier.tvFocusHighlight(RoundedCornerShape(20.dp))
                 ) {
                     Text("Delete", color = StatusError)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteSubDialog = null }) {
-                    Text("Cancel", color = TextSecondary)
+                TextButton(
+                    onClick = { showDeleteSubDialog = null },
+                    modifier = Modifier.tvFocusHighlight(RoundedCornerShape(20.dp))
+                ) {
+                    Text("Cancel", color = CurrentTextSecondary)
                 }
             },
-            containerColor = DarkCard,
+            containerColor = CurrentCard,
             shape = RoundedCornerShape(28.dp)
         )
     }
@@ -1111,7 +1265,10 @@ private fun ProfileActionsBar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                IconButton(onClick = onDismiss) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.tvFocusHighlight(CircleShape)
+                ) {
                     Icon(Icons.Default.Close, contentDescription = "Close profile actions")
                 }
             }
@@ -1128,7 +1285,7 @@ private fun ProfileActionsBar(
 private fun ProfileAction(label: String, icon: ImageVector, color: Color, onClick: () -> Unit, modifier: Modifier) {
     TextButton(
         onClick = onClick,
-        modifier = modifier,
+        modifier = modifier.tvFocusHighlight(RoundedCornerShape(12.dp)),
         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
         colors = ButtonDefaults.textButtonColors(contentColor = color)
     ) {

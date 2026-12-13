@@ -29,6 +29,8 @@ import androidx.compose.ui.unit.dp
 import com.vpnapp.data.VpnProtocol
 import com.vpnapp.ui.components.ProtocolSelectorCard
 import com.vpnapp.ui.theme.*
+import com.vpnapp.ui.tv.tvFocusHighlight
+import com.vpnapp.ui.tv.tvTextFieldNavigation
 import com.vpnapp.vpn.TunnelPreferences
 import com.vpnapp.vpn.singbox.TunnelDns
 
@@ -109,7 +111,10 @@ fun SettingsScreen(
                 )
             },
             navigationIcon = {
-                IconButton(onClick = onNavigateBack) {
+                IconButton(
+                    onClick = onNavigateBack,
+                    modifier = Modifier.tvFocusHighlight(androidx.compose.foundation.shape.CircleShape)
+                ) {
                     Icon(
                         imageVector = Icons.Default.ArrowBack,
                         contentDescription = "Back",
@@ -224,21 +229,37 @@ fun SettingsScreen(
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("V2Ray, Hysteria2 and native OpenConnect use this DoH resolver through the tunnel. Saving turns FakeIP off.",
                         style = MaterialTheme.typography.bodySmall, color = CurrentTextSecondary)
-                    OutlinedTextField(value = dnsDraft, onValueChange = { dnsDraft = it; dnsError = null },
-                        label = { Text("DNS-over-HTTPS URL") }, singleLine = true, isError = dnsError != null,
-                        modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(
+                        value = dnsDraft,
+                        onValueChange = { dnsDraft = it.replace("\n", "").replace("\r", ""); dnsError = null },
+                        label = { Text("DNS-over-HTTPS URL") },
+                        singleLine = true,
+                        isError = dnsError != null,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            imeAction = androidx.compose.ui.text.input.ImeAction.Done
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tvTextFieldNavigation()
+                    )
                     dnsError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = {
-                            runCatching { onTunnelDnsUrlChange(dnsDraft) }
-                                .onSuccess { android.widget.Toast.makeText(context, "DNS saved", android.widget.Toast.LENGTH_SHORT).show() }
-                                .onFailure { dnsError = "Enter a valid HTTPS DNS-over-HTTPS URL" }
-                        }) { Text("Save DNS") }
-                        TextButton(onClick = {
-                            onTunnelDnsUrlChange(TunnelDns.DEFAULT_URL)
-                            dnsDraft = TunnelDns.DEFAULT_URL
-                            dnsError = null
-                        }) { Text("Use Google DNS") }
+                        Button(
+                            onClick = {
+                                runCatching { onTunnelDnsUrlChange(dnsDraft) }
+                                    .onSuccess { android.widget.Toast.makeText(context, "DNS saved", android.widget.Toast.LENGTH_SHORT).show() }
+                                    .onFailure { dnsError = "Enter a valid HTTPS DNS-over-HTTPS URL" }
+                            },
+                            modifier = Modifier.tvFocusHighlight(RoundedCornerShape(20.dp))
+                        ) { Text("Save DNS") }
+                        TextButton(
+                            onClick = {
+                                onTunnelDnsUrlChange(TunnelDns.DEFAULT_URL)
+                                dnsDraft = TunnelDns.DEFAULT_URL
+                                dnsError = null
+                            },
+                            modifier = Modifier.tvFocusHighlight(RoundedCornerShape(20.dp))
+                        ) { Text("Use Google DNS") }
                     }
                 }
                 SettingsToggle(title = "FakeIP", subtitle = if (useFakeIp) "ON · Use synthetic IPv4 addresses"
@@ -571,6 +592,7 @@ private fun SettingsToggle(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .appClickable { onCheckedChange(!checked) }
             .padding(12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically

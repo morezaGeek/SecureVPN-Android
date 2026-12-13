@@ -11,9 +11,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
 import com.vpnapp.ui.theme.CurrentAccent
+import com.vpnapp.ui.theme.isAppInDarkTheme
 
 /**
  * Explicit indication overload supports the current Material theme's legacy ripple on newer Foundation,
@@ -28,12 +30,15 @@ fun Modifier.appClickable(
 ): Modifier {
     val interactionSource = remember { MutableInteractionSource() }
     val focused by interactionSource.collectIsFocusedAsState()
+    val dark = isAppInDarkTheme()
+    val ringColor = if (dark) Color.White else Color(0xFF0D47A1)
+    val fillColor = if (dark) CurrentAccent.copy(alpha = 0.22f) else Color(0xFF1565C0).copy(alpha = 0.14f)
     return this
         .then(
             if (focused) {
                 Modifier
-                    .background(CurrentAccent.copy(alpha = 0.14f), focusShape)
-                    .border(2.dp, CurrentAccent, focusShape)
+                    .background(fillColor, focusShape)
+                    .border(3.dp, ringColor, focusShape)
             } else {
                 Modifier
             }

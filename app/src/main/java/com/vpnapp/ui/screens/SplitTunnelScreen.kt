@@ -21,6 +21,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import com.vpnapp.ui.theme.*
+import com.vpnapp.ui.tv.tvFocusHighlight
+import com.vpnapp.ui.tv.tvTextFieldNavigation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -98,7 +100,7 @@ fun SplitTunnelScreen(
                 )
             },
             navigationIcon = {
-                IconButton(onClick = onNavigateBack) {
+                IconButton(onClick = onNavigateBack, modifier = Modifier.tvFocusHighlight(androidx.compose.foundation.shape.CircleShape)) {
                     Icon(
                         imageVector = Icons.Default.ArrowBack,
                         contentDescription = "Back",
@@ -127,7 +129,7 @@ fun SplitTunnelScreen(
             leadingIcon = { Icon(Icons.Default.Search, null, tint = CurrentTextMuted) },
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 16.dp).tvTextFieldNavigation(),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedTextColor = CurrentTextPrimary,
                 unfocusedTextColor = CurrentTextPrimary,
