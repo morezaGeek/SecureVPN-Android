@@ -21,6 +21,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import com.vpnapp.ui.theme.*
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import com.vpnapp.ui.tv.rememberTvTextFieldEditState
 import com.vpnapp.ui.tv.tvFocusHighlight
 import com.vpnapp.ui.tv.tvTextFieldNavigation
 import kotlinx.coroutines.Dispatchers
@@ -122,19 +125,32 @@ fun SplitTunnelScreen(
         )
         
         // Search bar
+        val searchEditState = rememberTvTextFieldEditState()
+        val searchKeyboard = LocalSoftwareKeyboardController.current
         OutlinedTextField(
             value = searchQuery,
-            onValueChange = { searchQuery = it },
+            onValueChange = { searchQuery = it.replace("\n", "").replace("\r", "") },
+            readOnly = searchEditState.readOnly,
+            interactionSource = searchEditState.interactionSource,
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                imeAction = androidx.compose.ui.text.input.ImeAction.Done
+            ),
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                onDone = {
+                    searchEditState.endEdit()
+                    searchKeyboard?.hide()
+                }
+            ),
             placeholder = { Text("Search apps...", color = CurrentTextMuted) },
             leadingIcon = { Icon(Icons.Default.Search, null, tint = CurrentTextMuted) },
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp).tvTextFieldNavigation(),
+                .padding(horizontal = 16.dp).focusRequester(searchEditState.focusRequester).tvTextFieldNavigation(editState = searchEditState),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedTextColor = CurrentTextPrimary,
                 unfocusedTextColor = CurrentTextPrimary,
                 focusedBorderColor = CurrentAccent,
-                unfocusedBorderColor = CurrentSurfaceVariant
+                unfocusedBorderColor = CurrentTextMuted
             ),
             shape = RoundedCornerShape(20.dp),
             singleLine = true

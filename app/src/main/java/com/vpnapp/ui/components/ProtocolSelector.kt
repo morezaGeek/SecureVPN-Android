@@ -72,12 +72,12 @@ fun ProtocolChip(
 
     
     val backgroundColor by animateColorAsState(
-        targetValue = if (isSelected) color.copy(alpha = 0.2f) else DarkSurface,
+        targetValue = if (isSelected) color.copy(alpha = 0.2f) else CurrentSurface,
         label = "bgColor"
     )
     
     val borderColor by animateColorAsState(
-        targetValue = if (isSelected) color else DarkSurfaceVariant,
+        targetValue = if (isSelected) color else CurrentSurfaceVariant,
         label = "borderColor"
     )
     
@@ -100,7 +100,7 @@ fun ProtocolChip(
         Text(
             text = protocol.displayName,
             style = MaterialTheme.typography.labelMedium,
-            color = if (isSelected) color else TextSecondary,
+            color = if (isSelected) color else CurrentTextSecondary,
             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
         )
     }
@@ -116,7 +116,7 @@ fun ProtocolSelectorCard(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(28.dp),
         colors = CardDefaults.cardColors(
-            containerColor = DarkCard.copy(alpha = 0.7f)
+            containerColor = CurrentCard.copy(alpha = 0.9f)
         )
     ) {
         Column(

@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -20,6 +21,7 @@ import androidx.compose.ui.unit.sp
 import com.vpnapp.data.ConnectionLog
 import com.vpnapp.data.LogLevel
 import com.vpnapp.ui.theme.*
+import com.vpnapp.ui.tv.tvFocusHighlight
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -51,7 +53,7 @@ fun LogsScreen(
                 )
             },
             navigationIcon = {
-                IconButton(onClick = onNavigateBack) {
+                IconButton(onClick = onNavigateBack, modifier = Modifier.tvFocusHighlight(CircleShape)) {
                     Icon(
                         imageVector = Icons.Default.ArrowBack,
                         contentDescription = "Back",
@@ -72,7 +74,7 @@ fun LogsScreen(
                         }
                         clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(text))
                         android.widget.Toast.makeText(context, "Logs copied", android.widget.Toast.LENGTH_SHORT).show()
-                    }) {
+                    }, modifier = Modifier.tvFocusHighlight(CircleShape)) {
                         Icon(
                             imageVector = Icons.Default.ContentCopy,
                             contentDescription = "Copy Logs",
@@ -82,7 +84,7 @@ fun LogsScreen(
                     
                     // Clear Button
                     // Clear Button
-                    IconButton(onClick = { showClearDialog = true }) {
+                    IconButton(onClick = { showClearDialog = true }, modifier = Modifier.tvFocusHighlight(CircleShape)) {
                         Icon(
                             imageVector = Icons.Default.DeleteSweep,
                             contentDescription = "Clear Logs",
@@ -143,20 +145,24 @@ fun LogsScreen(
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
             title = { Text("Clear Logs?", color = CurrentTextPrimary) },
-            text = { Text("This will delete all connection logs.", color = TextSecondary) },
+            text = { Text("This will delete all connection logs.", color = CurrentTextSecondary) },
             confirmButton = {
                 TextButton(
                     onClick = {
                         onClearLogs()
                         showClearDialog = false
-                    }
+                    },
+                    modifier = Modifier.tvFocusHighlight(RoundedCornerShape(20.dp))
                 ) {
                     Text("Clear", color = StatusError)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showClearDialog = false }) {
-                    Text("Cancel", color = TextSecondary)
+                TextButton(
+                    onClick = { showClearDialog = false },
+                    modifier = Modifier.tvFocusHighlight(RoundedCornerShape(20.dp))
+                ) {
+                    Text("Cancel", color = CurrentTextSecondary)
                 }
             },
             containerColor = CurrentCard,

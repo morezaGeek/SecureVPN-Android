@@ -2,13 +2,17 @@ package com.vpnapp.ui.screens
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
@@ -17,6 +21,9 @@ import androidx.compose.ui.unit.dp
 import com.vpnapp.data.UsageDay
 import com.vpnapp.data.UsageHistory
 import com.vpnapp.ui.theme.*
+import com.vpnapp.ui.tv.rememberTvTextFieldEditState
+import com.vpnapp.ui.tv.tvFocusHighlight
+import com.vpnapp.ui.tv.tvTextFieldNavigation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
@@ -58,18 +65,46 @@ fun UsageHistoryScreen(onBack: () -> Unit) {
         .map { (date,items)->UsageDay(date,items.sumOf { it.downloaded },items.sumOf { it.uploaded }) }
         .sortedByDescending { it.date } else days
     Scaffold(containerColor=CurrentBackground,topBar={ TopAppBar(title={ Text("History of usage") },
-        navigationIcon={ IconButton(onClick=onBack) { Icon(Icons.Default.ArrowBack,"Back") } },
+        navigationIcon={ IconButton(onClick=onBack, modifier=Modifier.tvFocusHighlight(CircleShape)) { Icon(Icons.Default.ArrowBack,"Back") } },
         colors=TopAppBarDefaults.topAppBarColors(containerColor=CurrentBackground)) }) { padding ->
         Column(Modifier.padding(padding).padding(horizontal=16.dp).imePadding().verticalScroll(rememberScrollState()),
             verticalArrangement=Arrangement.spacedBy(12.dp)) {
             FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                 listOf("Today","Yesterday","7 days","30 days","Custom").forEach { value ->
-                    FilterChip(selected=period==value,onClick={ period=value },label={ Text(value,style=MaterialTheme.typography.labelSmall) })
+                    FilterChip(
+                        selected=period==value,
+                        onClick={ period=value },
+                        label={ Text(value,style=MaterialTheme.typography.labelSmall) },
+                        modifier=Modifier.tvFocusHighlight(RoundedCornerShape(12.dp))
+                    )
                 }
             }
             if(period=="Custom") {
-                OutlinedTextField(value=from,onValueChange={ from=it },label={ Text("From · YYYY-MM-DD") },singleLine=true)
-                OutlinedTextField(value=to,onValueChange={ to=it },label={ Text("To · YYYY-MM-DD") },singleLine=true)
+                val fromEdit = rememberTvTextFieldEditState()
+                val toEdit = rememberTvTextFieldEditState()
+                val kb = LocalSoftwareKeyboardController.current
+                OutlinedTextField(
+                    value=from,
+                    onValueChange={ from=it.replace("\n", "").replace("\r", "") },
+                    label={ Text("From · YYYY-MM-DD") },
+                    singleLine=true,
+                    readOnly=fromEdit.readOnly,
+                    interactionSource=fromEdit.interactionSource,
+                    keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(imeAction=androidx.compose.ui.text.input.ImeAction.Done),
+                    keyboardActions=androidx.compose.foundation.text.KeyboardActions(onDone={ fromEdit.endEdit(); kb?.hide() }),
+                    modifier=Modifier.fillMaxWidth().focusRequester(fromEdit.focusRequester).tvTextFieldNavigation(editState=fromEdit)
+                )
+                OutlinedTextField(
+                    value=to,
+                    onValueChange={ to=it.replace("\n", "").replace("\r", "") },
+                    label={ Text("To · YYYY-MM-DD") },
+                    singleLine=true,
+                    readOnly=toEdit.readOnly,
+                    interactionSource=toEdit.interactionSource,
+                    keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(imeAction=androidx.compose.ui.text.input.ImeAction.Done),
+                    keyboardActions=androidx.compose.foundation.text.KeyboardActions(onDone={ toEdit.endEdit(); kb?.hide() }),
+                    modifier=Modifier.fillMaxWidth().focusRequester(toEdit.focusRequester).tvTextFieldNavigation(editState=toEdit)
+                )
             }
             error?.let { Text(it,color=MaterialTheme.colorScheme.error) }
             Card(colors=CardDefaults.cardColors(containerColor=CurrentCard),modifier=Modifier.fillMaxWidth()) {

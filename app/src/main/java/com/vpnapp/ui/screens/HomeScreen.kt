@@ -28,10 +28,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -44,6 +46,7 @@ import com.vpnapp.ui.components.*
 import com.vpnapp.ui.theme.*
 import com.vpnapp.ui.tv.rememberHasCamera
 import com.vpnapp.ui.tv.rememberIsTv
+import com.vpnapp.ui.tv.rememberTvTextFieldEditState
 import com.vpnapp.ui.tv.tvFocusHighlight
 import com.vpnapp.ui.tv.tvTextFieldNavigation
 import java.text.SimpleDateFormat
@@ -246,11 +249,11 @@ fun HomeScreen(
 
                     if (smartPreparing) {
                         Text("Checking XHTTP modes...", color = CurrentTextSecondary, style = MaterialTheme.typography.bodySmall)
-                        TextButton(onClick = onCancelSmartConnection) { Text("Cancel Smart check") }
+                        TextButton(onClick = onCancelSmartConnection, modifier = Modifier.tvFocusHighlight(RoundedCornerShape(20.dp))) { Text("Cancel Smart check") }
                     }
                     if (fetchingOpenConnectGroups) {
                         Text("Loading OpenConnect groups...", color = CurrentTextSecondary, style = MaterialTheme.typography.bodySmall)
-                        TextButton(onClick = onCancelOpenConnectGroup) { Text("Cancel") }
+                        TextButton(onClick = onCancelOpenConnectGroup, modifier = Modifier.tvFocusHighlight(RoundedCornerShape(20.dp))) { Text("Cancel") }
                     }
                     connectionInfo.errorMessage?.takeIf { connectionState == ConnectionState.ERROR }?.let {
                         Text(it, color = DisconnectedRed, style = MaterialTheme.typography.bodySmall, maxLines = 2)
@@ -486,12 +489,15 @@ fun HomeScreen(
                                     modifier = Modifier
                                         .focusRequester(addProfileFocusRequester)
                                         .tvFocusHighlight(RoundedCornerShape(20.dp)),
-                                    colors = ButtonDefaults.buttonColors(containerColor = CurrentAccent),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = CurrentAccent,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary
+                                    ),
                                     shape = RoundedCornerShape(20.dp)
                                 ) {
                                     Icon(Icons.Default.Add, contentDescription = null)
                                     Spacer(Modifier.width(8.dp))
-                                    Text("Add Profile", color = DarkBackground)
+                                    Text("Add Profile")
                                 }
                             }
                         }
@@ -873,14 +879,16 @@ fun HomeScreen(
                             )
                             Button(
                                 onClick = onAddProfile,
+                                modifier = Modifier.tvFocusHighlight(RoundedCornerShape(20.dp)),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = CurrentAccent
+                                    containerColor = CurrentAccent,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
                                 ),
                                 shape = RoundedCornerShape(20.dp)
                             ) {
                                 Icon(Icons.Default.Add, contentDescription = null)
                                 Spacer(Modifier.width(8.dp))
-                                Text("Add Profile", color = DarkBackground)
+                                Text("Add Profile")
                             }
                         }
                     }
@@ -963,6 +971,7 @@ fun HomeScreen(
         val nameFocus = remember { FocusRequester() }
         val pasteFocus = remember { FocusRequester() }
         val addBtnFocus = remember { FocusRequester() }
+        var focusAddPending by remember { mutableStateOf(false) }
         fun submitSub() {
             if (subUrlInput.isNotBlank()) {
                 val name = subNameInput.trim().ifEmpty { null }
@@ -976,6 +985,24 @@ fun HomeScreen(
             onDismissRequest = { showAddSubDialog = false },
             title = { Text("Add Subscription", color = CurrentTextPrimary) },
             text = {
+                val keyboardController = LocalSoftwareKeyboardController.current
+                val urlEditState = rememberTvTextFieldEditState(urlFocus)
+                val nameEditState = rememberTvTextFieldEditState(nameFocus)
+                LaunchedEffect(isTv) {
+                    if (isTv) {
+                        kotlinx.coroutines.delay(100)
+                        keyboardController?.hide()
+                        runCatching { pasteFocus.requestFocus() }
+                    }
+                }
+                LaunchedEffect(focusAddPending, subUrlInput.isNotBlank()) {
+                    if (focusAddPending && subUrlInput.isNotBlank()) {
+                        kotlinx.coroutines.delay(50)
+                        keyboardController?.hide()
+                        runCatching { addBtnFocus.requestFocus() }
+                        focusAddPending = false
+                    }
+                }
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -984,10 +1011,17 @@ fun HomeScreen(
                         value = subUrlInput,
                         onValueChange = { subUrlInput = it.replace("\n", "").replace("\r", "") },
                         placeholder = { Text("https://example.com/sub/...") },
+                        readOnly = urlEditState.readOnly,
+                        interactionSource = urlEditState.interactionSource,
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusRequester(urlFocus)
+                            .focusProperties {
+                                down = nameFocus
+                                next = nameFocus
+                            }
                             .tvTextFieldNavigation(
+                                editState = urlEditState,
                                 onMoveDown = { runCatching { nameFocus.requestFocus() } },
                                 onSubmit = {
                                     if (subUrlInput.isNotBlank()) runCatching { addBtnFocus.requestFocus() }
@@ -997,8 +1031,14 @@ fun HomeScreen(
                         colors = textFieldColors(),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                         keyboardActions = KeyboardActions(
-                            onNext = { runCatching { nameFocus.requestFocus() } },
+                            onNext = {
+                                urlEditState.endEdit()
+                                keyboardController?.hide()
+                                runCatching { nameFocus.requestFocus() }
+                            },
                             onDone = {
+                                urlEditState.endEdit()
+                                keyboardController?.hide()
                                 if (subUrlInput.isNotBlank()) runCatching { addBtnFocus.requestFocus() }
                                 else runCatching { nameFocus.requestFocus() }
                             }
@@ -1011,10 +1051,18 @@ fun HomeScreen(
                         value = subNameInput,
                         onValueChange = { subNameInput = it.replace("\n", "").replace("\r", "") },
                         placeholder = { Text("My Subscription") },
+                        readOnly = nameEditState.readOnly,
+                        interactionSource = nameEditState.interactionSource,
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusRequester(nameFocus)
+                            .focusProperties {
+                                up = urlFocus
+                                down = pasteFocus
+                                next = pasteFocus
+                            }
                             .tvTextFieldNavigation(
+                                editState = nameEditState,
                                 onMoveUp = { runCatching { urlFocus.requestFocus() } },
                                 onMoveDown = { runCatching { pasteFocus.requestFocus() } },
                                 onSubmit = {
@@ -1026,6 +1074,8 @@ fun HomeScreen(
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(
                             onDone = {
+                                nameEditState.endEdit()
+                                keyboardController?.hide()
                                 if (subUrlInput.isNotBlank()) runCatching { addBtnFocus.requestFocus() }
                                 else runCatching { pasteFocus.requestFocus() }
                             }
@@ -1041,12 +1091,17 @@ fun HomeScreen(
                                 android.widget.Toast.makeText(context, "Clipboard is empty", android.widget.Toast.LENGTH_SHORT).show()
                             } else {
                                 subUrlInput = clipText.replace("\n", "").replace("\r", "")
-                                runCatching { addBtnFocus.requestFocus() }
+                                keyboardController?.hide()
+                                focusAddPending = true
                             }
                         },
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusRequester(pasteFocus)
+                            .focusProperties {
+                                up = nameFocus
+                                if (subUrlInput.isNotBlank()) down = addBtnFocus
+                            }
                             .tvFocusHighlight(RoundedCornerShape(24.dp))
                     ) {
                         Icon(Icons.Default.ContentPaste, contentDescription = null)
@@ -1093,11 +1148,25 @@ fun HomeScreen(
     showEditSubDialog?.let { sub ->
         val editNameFocus = remember { FocusRequester() }
         val editUrlFocus = remember { FocusRequester() }
+        val shareBtnFocus = remember { FocusRequester() }
         val saveBtnFocus = remember { FocusRequester() }
         AlertDialog(
             onDismissRequest = { showEditSubDialog = null },
             title = { Text("Edit Subscription", color = CurrentTextPrimary) },
             text = {
+                val keyboardController = LocalSoftwareKeyboardController.current
+                val editNameState = rememberTvTextFieldEditState(editNameFocus)
+                val editUrlState = rememberTvTextFieldEditState(editUrlFocus)
+                LaunchedEffect(isTv, sub.id) {
+                    if (isTv) {
+                        kotlinx.coroutines.delay(100)
+                        keyboardController?.hide()
+                        runCatching {
+                            if (subUrlInput.isNotBlank()) saveBtnFocus.requestFocus()
+                            else shareBtnFocus.requestFocus()
+                        }
+                    }
+                }
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -1106,16 +1175,27 @@ fun HomeScreen(
                         value = subNameInput,
                         onValueChange = { subNameInput = it.replace("\n", "").replace("\r", "") },
                         placeholder = { Text("My Subscription") },
+                        readOnly = editNameState.readOnly,
+                        interactionSource = editNameState.interactionSource,
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusRequester(editNameFocus)
+                            .focusProperties {
+                                down = editUrlFocus
+                                next = editUrlFocus
+                            }
                             .tvTextFieldNavigation(
+                                editState = editNameState,
                                 onMoveDown = { runCatching { editUrlFocus.requestFocus() } },
                                 onSubmit = { runCatching { editUrlFocus.requestFocus() } }
                             ),
                         colors = textFieldColors(),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                        keyboardActions = KeyboardActions(onNext = { runCatching { editUrlFocus.requestFocus() } }),
+                        keyboardActions = KeyboardActions(onNext = {
+                            editNameState.endEdit()
+                            keyboardController?.hide()
+                            runCatching { editUrlFocus.requestFocus() }
+                        }),
                         singleLine = true
                     )
                     Spacer(Modifier.height(4.dp))
@@ -1124,17 +1204,33 @@ fun HomeScreen(
                         value = subUrlInput,
                         onValueChange = { subUrlInput = it.replace("\n", "").replace("\r", "") },
                         placeholder = { Text("https://example.com/sub/...") },
+                        readOnly = editUrlState.readOnly,
+                        interactionSource = editUrlState.interactionSource,
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusRequester(editUrlFocus)
+                            .focusProperties {
+                                up = editNameFocus
+                                down = shareBtnFocus
+                                next = shareBtnFocus
+                            }
                             .tvTextFieldNavigation(
+                                editState = editUrlState,
                                 onMoveUp = { runCatching { editNameFocus.requestFocus() } },
-                                onMoveDown = { runCatching { saveBtnFocus.requestFocus() } },
-                                onSubmit = { runCatching { saveBtnFocus.requestFocus() } }
+                                onMoveDown = { runCatching { shareBtnFocus.requestFocus() } },
+                                onSubmit = {
+                                    if (subUrlInput.isNotBlank()) runCatching { saveBtnFocus.requestFocus() }
+                                    else runCatching { shareBtnFocus.requestFocus() }
+                                }
                             ),
                         colors = textFieldColors(),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { runCatching { saveBtnFocus.requestFocus() } }),
+                        keyboardActions = KeyboardActions(onDone = {
+                            editUrlState.endEdit()
+                            keyboardController?.hide()
+                            if (subUrlInput.isNotBlank()) runCatching { saveBtnFocus.requestFocus() }
+                            else runCatching { shareBtnFocus.requestFocus() }
+                        }),
                         singleLine = true
                     )
                     OutlinedButton(
@@ -1144,6 +1240,8 @@ fun HomeScreen(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
+                            .focusRequester(shareBtnFocus)
+                            .focusProperties { up = editUrlFocus }
                             .tvFocusHighlight(RoundedCornerShape(24.dp))
                     ) {
                         Icon(Icons.Default.Share, contentDescription = null)
@@ -1249,6 +1347,14 @@ private fun ProfileActionsBar(
     onDelete: () -> Unit
 ) {
     val dark = isAppInDarkTheme()
+    val isTv = rememberIsTv()
+    val editFocus = remember { FocusRequester() }
+    LaunchedEffect(isTv, profileName) {
+        if (isTv) {
+            kotlinx.coroutines.delay(80)
+            runCatching { editFocus.requestFocus() }
+        }
+    }
     val ink = if (dark) Color.White else Color.Black
     Surface(color = if (dark) Color.Black else Color.White, contentColor = ink) {
         Column(Modifier.fillMaxWidth()) {
@@ -1273,7 +1379,7 @@ private fun ProfileActionsBar(
                 }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-                ProfileAction("Edit", Icons.Default.Edit, ink, onEdit, Modifier.weight(1f))
+                ProfileAction("Edit", Icons.Default.Edit, ink, onEdit, Modifier.weight(1f).focusRequester(editFocus))
                 ProfileAction("Share", Icons.Default.Share, ink, onShare, Modifier.weight(1f))
                 ProfileAction("Delete", Icons.Default.Delete, MaterialTheme.colorScheme.error, onDelete, Modifier.weight(1f))
             }
@@ -1453,11 +1559,13 @@ private fun textFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedContainerColor = CurrentCard,
     unfocusedContainerColor = CurrentCard,
     focusedBorderColor = CurrentAccent,
-    unfocusedBorderColor = CurrentSurfaceVariant,
+    unfocusedBorderColor = CurrentTextMuted,
     focusedTextColor = CurrentTextPrimary,
     unfocusedTextColor = CurrentTextPrimary,
     focusedLabelColor = CurrentAccent,
     unfocusedLabelColor = CurrentTextSecondary,
+    focusedPlaceholderColor = CurrentTextMuted,
+    unfocusedPlaceholderColor = CurrentTextMuted,
     cursorColor = CurrentAccent
 )
 

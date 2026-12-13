@@ -46,8 +46,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.*
@@ -69,6 +71,7 @@ import com.vpnapp.data.VpnProfile
 import com.vpnapp.data.VpnProtocol
 import com.vpnapp.ui.screens.*
 import com.vpnapp.ui.theme.VPNAppTheme
+import com.vpnapp.ui.tv.rememberTvTextFieldEditState
 import com.vpnapp.ui.tv.tvFocusHighlight
 import com.vpnapp.ui.tv.tvOverscanPadding
 import com.vpnapp.ui.tv.tvTextFieldNavigation
@@ -575,14 +578,23 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
     }
     if (subscriptionImport.loading || subscriptionImport.error != null) AlertDialog(
         onDismissRequest = { if (!subscriptionImport.loading) viewModel.clearSubscriptionImportResult() },
-        title = { Text(if (subscriptionImport.loading) "Importing subscription" else "Import failed") },
+        containerColor = com.vpnapp.ui.theme.CurrentCard,
+        title = {
+            Text(
+                if (subscriptionImport.loading) "Importing subscription" else "Import failed",
+                color = com.vpnapp.ui.theme.CurrentTextPrimary
+            )
+        },
         text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (subscriptionImport.loading) CircularProgressIndicator()
-            Text(subscriptionImport.error ?: "Downloading and reading VPN configurations…")
+            Text(
+                subscriptionImport.error ?: "Downloading and reading VPN configurations…",
+                color = com.vpnapp.ui.theme.CurrentTextSecondary
+            )
         } },
         confirmButton = { TextButton(onClick = {
             if (subscriptionImport.loading) viewModel.cancelSubscriptionImport() else viewModel.clearSubscriptionImportResult()
-        }) { Text(if (subscriptionImport.loading) "Cancel" else "OK") } })
+        }, modifier = Modifier.tvFocusHighlight(RoundedCornerShape(20.dp))) { Text(if (subscriptionImport.loading) "Cancel" else "OK") } })
 
     sharePayload?.let { LinkShareDialog(it) { sharePayload = null } }
     openConnectGroupPrompt?.let { prompt ->
@@ -611,18 +623,40 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
                 }
             },
             text = {
+                val keyboardController = LocalSoftwareKeyboardController.current
+                LaunchedEffect(isTv, prompt) {
+                    if (isTv && activeGroup != null) {
+                        kotlinx.coroutines.delay(100)
+                        keyboardController?.hide()
+                        runCatching { connectButtonFocus.requestFocus() }
+                    }
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (prompt.groups.size > 6) {
+                        val searchEditState = rememberTvTextFieldEditState()
                         OutlinedTextField(
                             value = searchQuery,
-                            onValueChange = { searchQuery = it },
+                            onValueChange = { searchQuery = it.replace("\n", "").replace("\r", "") },
                             placeholder = { Text("Search ${prompt.groups.size} groups...") },
                             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                             singleLine = true,
+                            readOnly = searchEditState.readOnly,
+                            interactionSource = searchEditState.interactionSource,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = {
+                                searchEditState.endEdit()
+                                keyboardController?.hide()
+                            }),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = com.vpnapp.ui.theme.CurrentTextPrimary,
+                                unfocusedTextColor = com.vpnapp.ui.theme.CurrentTextPrimary,
+                                focusedBorderColor = com.vpnapp.ui.theme.CurrentAccent,
+                                unfocusedBorderColor = com.vpnapp.ui.theme.CurrentTextMuted
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .tvTextFieldNavigation()
+                                .focusRequester(searchEditState.focusRequester)
+                                .tvTextFieldNavigation(editState = searchEditState)
                         )
                     }
                     androidx.compose.foundation.lazy.LazyColumn(
@@ -705,14 +739,6 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
             }
             pendingImport = null
         }
-        LaunchedEffect(isTv, text) {
-            if (isTv) {
-                runCatching {
-                    if (parsed != null) importButtonFocus.requestFocus()
-                    else cancelButtonFocus.requestFocus()
-                }
-            }
-        }
         AlertDialog(
             onDismissRequest = { pendingImport = null },
             containerColor = com.vpnapp.ui.theme.CurrentCard,
@@ -723,6 +749,17 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
                 )
             },
             text = {
+                val keyboardController = LocalSoftwareKeyboardController.current
+                LaunchedEffect(isTv, text) {
+                    if (isTv) {
+                        kotlinx.coroutines.delay(100)
+                        keyboardController?.hide()
+                        runCatching {
+                            if (parsed != null) importButtonFocus.requestFocus()
+                            else cancelButtonFocus.requestFocus()
+                        }
+                    }
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     when (parsed) {
                         is LinkImport.Profile -> {
@@ -733,6 +770,7 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
                             )
                         }
                         is LinkImport.Subscription -> {
+                            val subNameEditState = rememberTvTextFieldEditState()
                             Text(
                                 parsed.url,
                                 maxLines = 4,
@@ -741,24 +779,36 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
                             )
                             OutlinedTextField(
                                 value = subscriptionName,
-                                onValueChange = { subscriptionName = it },
+                                onValueChange = { subscriptionName = it.replace("\n", "").replace("\r", "") },
                                 label = { Text("Subscription name (optional)") },
                                 singleLine = true,
+                                readOnly = subNameEditState.readOnly,
+                                interactionSource = subNameEditState.interactionSource,
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                                 keyboardActions = KeyboardActions(
-                                    onDone = { runCatching { importButtonFocus.requestFocus() } }
+                                    onDone = {
+                                        subNameEditState.endEdit()
+                                        keyboardController?.hide()
+                                        runCatching { importButtonFocus.requestFocus() }
+                                    }
                                 ),
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedTextColor = com.vpnapp.ui.theme.CurrentTextPrimary,
                                     unfocusedTextColor = com.vpnapp.ui.theme.CurrentTextPrimary,
                                     focusedBorderColor = com.vpnapp.ui.theme.CurrentAccent,
-                                    unfocusedBorderColor = com.vpnapp.ui.theme.CurrentSurfaceVariant,
+                                    unfocusedBorderColor = com.vpnapp.ui.theme.CurrentTextMuted,
                                     focusedLabelColor = com.vpnapp.ui.theme.CurrentAccent,
                                     unfocusedLabelColor = com.vpnapp.ui.theme.CurrentTextSecondary
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .focusRequester(subNameEditState.focusRequester)
+                                    .focusProperties {
+                                        down = importButtonFocus
+                                        next = importButtonFocus
+                                    }
                                     .tvTextFieldNavigation(
+                                        editState = subNameEditState,
                                         onMoveDown = { runCatching { importButtonFocus.requestFocus() } },
                                         onSubmit = { runCatching { importButtonFocus.requestFocus() } }
                                     )
@@ -800,14 +850,17 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
 
     if (showVpnDisclosure) {
         val agreeFocus = remember { FocusRequester() }
-        LaunchedEffect(isTv) {
-            if (isTv) runCatching { agreeFocus.requestFocus() }
-        }
         AlertDialog(
             onDismissRequest = { showVpnDisclosure = false },
             containerColor = com.vpnapp.ui.theme.CurrentCard,
             title = { Text("Before you connect", color = com.vpnapp.ui.theme.CurrentTextPrimary) },
             text = {
+                LaunchedEffect(isTv) {
+                    if (isTv) {
+                        kotlinx.coroutines.delay(100)
+                        runCatching { agreeFocus.requestFocus() }
+                    }
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         "SecureVPN requires an encrypted connection from your device to the selected VPN server. Profiles without TLS, REALITY, or protocol encryption cannot connect. Android sends routed traffic through that server, whose operator may process or log it under their own terms. SecureVPN does not operate those servers.",
@@ -854,9 +907,6 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
     // Protocol Selection Dialog
     if (showAddProfileDialog) {
         val firstActionFocus = remember { FocusRequester() }
-        LaunchedEffect(isTv) {
-            if (isTv) runCatching { firstActionFocus.requestFocus() }
-        }
         AlertDialog(
             onDismissRequest = { showAddProfileDialog = false },
             title = { 
@@ -866,6 +916,12 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
                 )
             },
             text = {
+                LaunchedEffect(isTv) {
+                    if (isTv) {
+                        kotlinx.coroutines.delay(100)
+                        runCatching { firstActionFocus.requestFocus() }
+                    }
+                }
                 Column(
                     modifier = Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -920,7 +976,7 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
                             .fillMaxWidth()
                             .tvFocusHighlight(RoundedCornerShape(24.dp)),
                         colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = com.vpnapp.ui.theme.OpenConnectColor
+                            contentColor = com.vpnapp.ui.theme.CurrentAccent
                         )
                     ) {
                         Icon(Icons.Default.VpnLock, contentDescription = null)
@@ -938,7 +994,8 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
                             .fillMaxWidth()
                             .tvFocusHighlight(RoundedCornerShape(24.dp)),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFFFF9800)
+                            containerColor = Color(0xFFFF9800),
+                            contentColor = Color(0xFF111111)
                         )
                     ) {
                         Icon(Icons.Default.Bolt, contentDescription = null)
@@ -985,9 +1042,6 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
     // V2ray Options Dialog
     if (showV2rayOptionsDialog) {
         val firstV2rayFocus = remember { FocusRequester() }
-        LaunchedEffect(isTv) {
-            if (isTv) runCatching { firstV2rayFocus.requestFocus() }
-        }
         AlertDialog(
             onDismissRequest = { showV2rayOptionsDialog = false },
             title = { 
@@ -997,6 +1051,12 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
                 )
             },
             text = {
+                LaunchedEffect(isTv) {
+                    if (isTv) {
+                        kotlinx.coroutines.delay(100)
+                        runCatching { firstV2rayFocus.requestFocus() }
+                    }
+                }
                 Column(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -1080,6 +1140,7 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
         val linkFieldFocus = remember { FocusRequester() }
         val pasteBtnFocus = remember { FocusRequester() }
         val continueBtnFocus = remember { FocusRequester() }
+        var focusContinuePending by remember { mutableStateOf(false) }
         fun submitManualLink() {
             val candidate = manualLinkInput.trim()
             if (candidate.isBlank()) {
@@ -1099,6 +1160,23 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
                 )
             },
             text = {
+                val keyboardController = LocalSoftwareKeyboardController.current
+                val linkEditState = rememberTvTextFieldEditState(linkFieldFocus)
+                LaunchedEffect(isTv) {
+                    if (isTv) {
+                        kotlinx.coroutines.delay(100)
+                        keyboardController?.hide()
+                        runCatching { pasteBtnFocus.requestFocus() }
+                    }
+                }
+                LaunchedEffect(focusContinuePending, manualLinkInput.isNotBlank()) {
+                    if (focusContinuePending && manualLinkInput.isNotBlank()) {
+                        kotlinx.coroutines.delay(50)
+                        keyboardController?.hide()
+                        runCatching { continueBtnFocus.requestFocus() }
+                        focusContinuePending = false
+                    }
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         "Enter or paste a vless://, vmess://, trojan://, ss://, hysteria2:// link or https:// subscription URL.",
@@ -1110,9 +1188,13 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
                         onValueChange = { manualLinkInput = it.replace("\n", "").replace("\r", "") },
                         placeholder = { Text("vless://... or https://...") },
                         singleLine = true,
+                        readOnly = linkEditState.readOnly,
+                        interactionSource = linkEditState.interactionSource,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(
                             onDone = {
+                                linkEditState.endEdit()
+                                keyboardController?.hide()
                                 if (manualLinkInput.isNotBlank()) runCatching { continueBtnFocus.requestFocus() }
                                 else runCatching { pasteBtnFocus.requestFocus() }
                             }
@@ -1121,7 +1203,7 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
                             focusedTextColor = com.vpnapp.ui.theme.CurrentTextPrimary,
                             unfocusedTextColor = com.vpnapp.ui.theme.CurrentTextPrimary,
                             focusedBorderColor = com.vpnapp.ui.theme.CurrentAccent,
-                            unfocusedBorderColor = com.vpnapp.ui.theme.CurrentSurfaceVariant,
+                            unfocusedBorderColor = com.vpnapp.ui.theme.CurrentTextMuted,
                             focusedPlaceholderColor = com.vpnapp.ui.theme.CurrentTextMuted,
                             unfocusedPlaceholderColor = com.vpnapp.ui.theme.CurrentTextMuted,
                             cursorColor = com.vpnapp.ui.theme.CurrentAccent
@@ -1129,7 +1211,12 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusRequester(linkFieldFocus)
+                            .focusProperties {
+                                down = pasteBtnFocus
+                                next = pasteBtnFocus
+                            }
                             .tvTextFieldNavigation(
+                                editState = linkEditState,
                                 onMoveDown = { runCatching { pasteBtnFocus.requestFocus() } },
                                 onSubmit = {
                                     if (manualLinkInput.isNotBlank()) runCatching { continueBtnFocus.requestFocus() }
@@ -1144,12 +1231,17 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
                                 Toast.makeText(context, "Clipboard is empty", Toast.LENGTH_SHORT).show()
                             } else {
                                 manualLinkInput = clipText.replace("\n", "").replace("\r", "")
-                                runCatching { continueBtnFocus.requestFocus() }
+                                keyboardController?.hide()
+                                focusContinuePending = true
                             }
                         },
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusRequester(pasteBtnFocus)
+                            .focusProperties {
+                                up = linkFieldFocus
+                                if (manualLinkInput.isNotBlank()) down = continueBtnFocus
+                            }
                             .tvFocusHighlight(RoundedCornerShape(24.dp))
                     ) {
                         Icon(Icons.Default.ContentPaste, contentDescription = null)

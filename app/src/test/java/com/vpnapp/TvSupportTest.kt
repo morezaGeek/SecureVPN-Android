@@ -61,6 +61,10 @@ class TvSupportTest {
             TvSupport.resolveTextFieldKeyAction(Key.Enter, KeyEventType.KeyUp, hasSubmitHandler = false)
         )
         assertEquals(
+            TvSupport.TextFieldKeyAction.CONSUME_ONLY,
+            TvSupport.resolveTextFieldKeyAction(Key.DirectionCenter, KeyEventType.KeyDown, hasSubmitHandler = true)
+        )
+        assertEquals(
             TvSupport.TextFieldKeyAction.SHOW_KEYBOARD,
             TvSupport.resolveTextFieldKeyAction(Key.DirectionCenter, KeyEventType.KeyUp, hasSubmitHandler = true)
         )

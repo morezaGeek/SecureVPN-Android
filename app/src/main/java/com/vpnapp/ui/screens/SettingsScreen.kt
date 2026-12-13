@@ -23,12 +23,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.vpnapp.data.VpnProtocol
 import com.vpnapp.ui.components.ProtocolSelectorCard
 import com.vpnapp.ui.theme.*
+import com.vpnapp.ui.tv.rememberTvTextFieldEditState
 import com.vpnapp.ui.tv.tvFocusHighlight
 import com.vpnapp.ui.tv.tvTextFieldNavigation
 import com.vpnapp.vpn.TunnelPreferences
@@ -226,6 +229,8 @@ fun SettingsScreen(
             }
 
             SettingsSection(title = "Tunnel DNS") {
+                val dnsEditState = rememberTvTextFieldEditState()
+                val dnsKeyboard = LocalSoftwareKeyboardController.current
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("V2Ray, Hysteria2 and native OpenConnect use this DoH resolver through the tunnel. Saving turns FakeIP off.",
                         style = MaterialTheme.typography.bodySmall, color = CurrentTextSecondary)
@@ -234,13 +239,22 @@ fun SettingsScreen(
                         onValueChange = { dnsDraft = it.replace("\n", "").replace("\r", ""); dnsError = null },
                         label = { Text("DNS-over-HTTPS URL") },
                         singleLine = true,
+                        readOnly = dnsEditState.readOnly,
+                        interactionSource = dnsEditState.interactionSource,
                         isError = dnsError != null,
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                             imeAction = androidx.compose.ui.text.input.ImeAction.Done
                         ),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                            onDone = {
+                                dnsEditState.endEdit()
+                                dnsKeyboard?.hide()
+                            }
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .tvTextFieldNavigation()
+                            .focusRequester(dnsEditState.focusRequester)
+                            .tvTextFieldNavigation(editState = dnsEditState)
                     )
                     dnsError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -717,6 +731,8 @@ private fun MtuSetting(label: String, savedMtu: Int, onApply: (Int) -> Unit) {
     var input by remember(savedMtu) { mutableStateOf(savedMtu.toString()) }
     val mtu = input.toIntOrNull()
     val valid = mtu != null && mtu in TunnelPreferences.mtuRange
+    val editState = rememberTvTextFieldEditState()
+    val keyboard = LocalSoftwareKeyboardController.current
     Row(
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -727,14 +743,30 @@ private fun MtuSetting(label: String, savedMtu: Int, onApply: (Int) -> Unit) {
             onValueChange = { value -> if (value.length <= 4 && value.all(Char::isDigit)) input = value },
             label = { Text(label) },
             singleLine = true,
+            readOnly = editState.readOnly,
+            interactionSource = editState.interactionSource,
             isError = !valid,
             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                imeAction = androidx.compose.ui.text.input.ImeAction.Done
+            ),
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                onDone = {
+                    editState.endEdit()
+                    keyboard?.hide()
+                }
             ),
             shape = RoundedCornerShape(20.dp),
-            modifier = Modifier.weight(1f)
+            modifier = Modifier
+                .weight(1f)
+                .focusRequester(editState.focusRequester)
+                .tvTextFieldNavigation(editState = editState)
         )
-        Button(onClick = { mtu?.let(onApply) }, enabled = valid && mtu != savedMtu) { Text("Apply") }
+        Button(
+            onClick = { mtu?.let(onApply) },
+            enabled = valid && mtu != savedMtu,
+            modifier = Modifier.tvFocusHighlight(RoundedCornerShape(20.dp))
+        ) { Text("Apply") }
     }
 }
 
