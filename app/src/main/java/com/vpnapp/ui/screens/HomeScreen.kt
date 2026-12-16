@@ -92,6 +92,7 @@ fun HomeScreen(
     onCancelOpenConnectGroup: () -> Unit = {},
     updateVersion: String? = null,
     onOpenUpdate: () -> Unit = {},
+    onPlayUpdate: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var showDeleteDialog by remember { mutableStateOf<VpnProfile?>(null) }
@@ -198,6 +199,16 @@ fun HomeScreen(
                                 Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(14.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text("v$updateVersion", style = MaterialTheme.typography.labelSmall)
+                            }
+                        } else if (onPlayUpdate != null) {
+                            OutlinedButton(
+                                onClick = onPlayUpdate,
+                                modifier = Modifier.tvFocusHighlight(RoundedCornerShape(20.dp)),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Update", style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }
@@ -596,6 +607,24 @@ fun HomeScreen(
                     ) {
                         Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(14.dp))
                         Text("Update $updateVersion", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            } else if (onPlayUpdate != null) {
+                Surface(
+                    onClick = onPlayUpdate,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    color = CurrentAccent.copy(alpha = 0.09f),
+                    contentColor = CurrentAccent,
+                    border = BorderStroke(1.dp, CurrentAccent.copy(alpha = 0.35f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Text("Update via Google Play", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium)
                     }
                 }
             }

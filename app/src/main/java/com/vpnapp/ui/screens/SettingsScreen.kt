@@ -594,11 +594,17 @@ fun SettingsScreen(
                     icon = Icons.Default.Memory
                 )
                 if (onCheckForUpdates != null) {
-                    val available = com.vpnapp.update.DailyUpdateCheck.preferences(context)
-                        .getString("latest", null)?.takeUnless { it == com.vpnapp.BuildConfig.VERSION_NAME }
+                    val subtitle = if (com.vpnapp.BuildConfig.GITHUB_UPDATES) {
+                        val available = com.vpnapp.update.DailyUpdateCheck.preferences(context)
+                            .getString("latest", null)?.takeUnless { it == com.vpnapp.BuildConfig.VERSION_NAME }
+                        available?.let { "Version $it is available" } ?: "GitHub releases · Checked daily"
+                    } else {
+                        "Open Google Play Internal Test"
+                    }
+                    Divider(color = CurrentSurfaceVariant)
                     SettingsItem(
-                        title = "Check for updates",
-                        subtitle = available?.let { "Version $it is available" } ?: "GitHub releases · Checked daily",
+                        title = if (com.vpnapp.BuildConfig.GITHUB_UPDATES) "Check for updates" else "Update via Google Play",
+                        subtitle = subtitle,
                         icon = Icons.Default.SystemUpdate,
                         onClick = onCheckForUpdates
                     )

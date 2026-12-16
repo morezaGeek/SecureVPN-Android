@@ -236,6 +236,25 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
         else previewImport(text)
     }
 
+    val openPlayInternalUpdate: (() -> Unit)? = remember(context) {
+        val internalUrl = BuildConfig.PLAY_INTERNAL_TEST_URL
+        if (!BuildConfig.GITHUB_UPDATES && internalUrl.isNotBlank()) {
+            {
+                val openedWeb = runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(internalUrl)))
+                }.isSuccess
+                if (!openedWeb) {
+                    val openedMarket = runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=${context.packageName}")))
+                    }.isSuccess
+                    if (!openedMarket) {
+                        Toast.makeText(context, "Could not open Google Play", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        } else null
+    }
+
     // Function to start VPN service
     fun startVpnService(profile: VpnProfile) {
         viewModel.refreshLocalAddresses()
@@ -462,6 +481,7 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
                 onNavigateToSettings = { navController.navigate("settings") },
                 updateVersion = updateVersion,
                 onOpenUpdate = { navController.navigate("app_updates") { launchSingleTop = true } },
+                onPlayUpdate = openPlayInternalUpdate,
                 onAddSubscription = { url, name -> viewModel.addSubscription(url, name) },
                 onRefreshSubscription = { viewModel.refreshSubscription(it) },
                 onRefreshAllSubscriptions = { viewModel.refreshAllSubscriptions() },
@@ -547,7 +567,7 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
                 onUsageHistory = { navController.navigate("usage_history") },
                 onCheckForUpdates = if (BuildConfig.GITHUB_UPDATES) {
                     { navController.navigate("app_updates") }
-                } else null,
+                } else openPlayInternalUpdate,
                 onNavigateBack = { navController.popBackStack() }
             )
         }

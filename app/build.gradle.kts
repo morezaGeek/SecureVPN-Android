@@ -28,14 +28,18 @@ android {
         applicationId = if (previewBuild) "com.rahanetmci.securevpn.preview" else "com.rahanetmci.securevpn"
         minSdk = 26
         targetSdk = 36
-        versionCode = 25
-        versionName = "1.1.20" + when {
+        versionCode = 26
+        versionName = "1.1.21" + when {
             previewBuild && connectedCpuLock -> "-test-cpu-lock"
             previewBuild -> "-test"
             else -> ""
         }
         buildConfigField("boolean", "CONNECTED_CPU_LOCK", connectedCpuLock.toString())
         buildConfigField("boolean", "GITHUB_UPDATES", githubUpdates.toString())
+        val playInternalTestUrl = if (!githubUpdates && !previewBuild) {
+            "https://play.google.com/apps/internaltest/4700834480954648397"
+        } else ""
+        buildConfigField("String", "PLAY_INTERNAL_TEST_URL", "\"$playInternalTestUrl\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         manifestPlaceholders["appLabel"] = if (previewBuild) "SecureVPN Test" else "@string/app_name"
