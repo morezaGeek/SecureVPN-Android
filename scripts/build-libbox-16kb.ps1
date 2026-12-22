@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory=$true)][string]$AndroidSdk,
     [Parameter(Mandatory=$true)][string]$JavaHome,
     # Reported by the core (`constant.Version`); keep in step with app/libs/libbox-provenance.json.
-    [string]$CoreVersion='1.14.4-lx.35-securevpn.16k'
+    [string]$CoreVersion='1.14.10-lx.60-securevpn.16k'
 )
 $ErrorActionPreference='Stop'
 # CGO tokenizes CC itself; an NDK path containing spaces must use its Windows short path.
@@ -20,7 +20,7 @@ if ($NativeTools.Contains(' ')) {
 $env:GOPATH=Join-Path $NativeTools 'gopath'
 $env:GOMODCACHE=Join-Path $NativeTools 'gomodcache'
 $env:GOCACHE=Join-Path $NativeTools 'gocache'
-$env:GOTOOLCHAIN='go1.26.8'
+$env:GOTOOLCHAIN='auto'
 $env:ANDROID_HOME=$AndroidSdk
 $env:ANDROID_NDK_HOME=Join-Path $NativeTools 'android-ndk-r30'
 $env:JAVA_HOME=$JavaHome

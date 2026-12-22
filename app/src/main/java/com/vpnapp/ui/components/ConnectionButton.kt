@@ -4,110 +4,391 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Power
-import androidx.compose.material.ripple.rememberRipple
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.vpnapp.data.ConnectionState
 import com.vpnapp.ui.theme.*
+import kotlin.math.roundToInt
 
+private data class CometSparkSpec(
+    val yFraction: Float,
+    val phaseOffset: Float,
+    val speed: Float,
+    val radiusDp: Float,
+    val tailDp: Float
+)
+
+private val CONNECTED_SPARKS = listOf(
+    CometSparkSpec(0.22f, 0.05f, 1.00f, 1.9f, 14f),
+    CometSparkSpec(0.35f, 0.42f, 0.82f, 1.4f, 10f),
+    CometSparkSpec(0.49f, 0.18f, 1.18f, 2.2f, 17f),
+    CometSparkSpec(0.58f, 0.67f, 0.94f, 1.6f, 12f),
+    CometSparkSpec(0.72f, 0.31f, 1.06f, 1.6f, 13f),
+    CometSparkSpec(0.28f, 0.79f, 0.76f, 1.3f, 9f),
+    CometSparkSpec(0.66f, 0.91f, 0.88f, 1.4f, 11f)
+)
+
+/**
+ * Interactive sliding pill VPN toggle switch matching the SecureVPN Windows v2.0.51 design.
+ * Supports tap/click, horizontal drag/swipe, and Android TV D-Pad focus + Enter activation.
+ */
 @Composable
 fun ConnectionButton(
     connectionState: ConnectionState,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    size: Dp = 180.dp
+    width: Dp = 136.dp,
+    height: Dp = 68.dp
 ) {
+    val dark = isAppInDarkTheme()
+    val connected = connectionState == ConnectionState.CONNECTED
+    val busy = connectionState == ConnectionState.CONNECTING ||
+        connectionState == ConnectionState.DISCONNECTING
+
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val focused by interactionSource.collectIsFocusedAsState()
-    val pressScale = animateFloatAsState(
+
+    val inset = 5.dp
+    val thumbSize = height - inset * 2
+    val maxTravelDp = width - thumbSize - inset * 2
+    val density = LocalDensity.current
+    val maxTravelPx = with(density) { maxTravelDp.toPx() }.coerceAtLeast(1f)
+
+    val targetProgress = when {
+        connected -> 1f
+        busy -> 0.56f
+        else -> 0f
+    }
+    var dragProgress by remember { mutableStateOf<Float?>(null) }
+    val animatedProgress by animateFloatAsState(
+        targetValue = dragProgress ?: targetProgress,
+        animationSpec = if (dragProgress != null) snap() else spring(
+            dampingRatio = 0.78f,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "sliderThumb"
+    )
+
+    val pressScale by animateFloatAsState(
         targetValue = when {
-            pressed -> 0.96f
-            focused -> 1.05f
+            pressed -> 0.97f
+            focused -> 1.04f
             else -> 1f
         },
         animationSpec = tween(120),
-        label = "powerPress"
+        label = "sliderPress"
     )
-    val targetColor = when (connectionState) {
-        ConnectionState.CONNECTED -> ConnectedGreen
-        ConnectionState.CONNECTING, ConnectionState.DISCONNECTING -> ConnectingAmber
-        ConnectionState.ERROR -> DisconnectedRed
-        else -> CurrentAccent
+
+    val trackStart by animateColorAsState(
+        targetValue = when {
+            connected -> Color(0xFF4785FF)
+            busy -> Color(0xFF2B3B63)
+            dark -> Color(0xFF1A202D)
+            else -> Color(0xFFDCE3EE)
+        },
+        animationSpec = tween(320),
+        label = "trackStart"
+    )
+    val trackEnd by animateColorAsState(
+        targetValue = when {
+            connected -> Color(0xFF7468F6)
+            busy -> Color(0xFF4D589B)
+            dark -> Color(0xFF252D3E)
+            else -> Color(0xFFC7D2E2)
+        },
+        animationSpec = tween(320),
+        label = "trackEnd"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            focused -> if (dark) Color.White else Color(0xFF0D47A1)
+            connected -> Color(0xFFA5B4FC).copy(alpha = 0.72f)
+            busy -> ConnectingAmber.copy(alpha = 0.72f)
+            dark -> Color(0xFF94A3B8).copy(alpha = 0.28f)
+            else -> Color(0xFF64748B).copy(alpha = 0.35f)
+        },
+        animationSpec = tween(220),
+        label = "trackBorder"
+    )
+
+    val powerAlpha by animateFloatAsState(
+        targetValue = if (connected) 0f else 1f,
+        animationSpec = tween(220),
+        label = "powerAlpha"
+    )
+
+    val actionLabel = when (connectionState) {
+        ConnectionState.CONNECTED -> "Disconnect"
+        ConnectionState.DISCONNECTING -> "Disconnecting..."
+        ConnectionState.CONNECTING -> "Connecting..."
+        else -> "Connect"
     }
-    // Read animation values in drawing/layer phases, avoiding per-frame recomposition.
-    val color = animateColorAsState(targetColor, tween(180), label = "powerColor")
-    val busy = connectionState == ConnectionState.CONNECTING ||
-        connectionState == ConnectionState.DISCONNECTING
-    val dark = isAppInDarkTheme()
-    val focusHaloColor = if (dark) Color.White else Color(0xFF0D47A1)
-    val buttonBrush = remember(dark) {
-        Brush.radialGradient(if (dark) listOf(DarkSurfaceVariant, DarkCard, DarkSurface)
-            else listOf(LightSurfaceVariant, LightCard, LightSurface))
-    }
-    // Keep the measured size stable across states and keep rings within its bounds.
-    Box(modifier = modifier.size(size * 1.5f), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) {
-            drawCircle(color.value.copy(alpha = if (focused) 0.14f else 0.05f), radius = this.size.minDimension * 0.48f)
-            drawCircle(color.value.copy(alpha = if (focused) 0.18f else 0.08f), radius = this.size.minDimension * 0.40f)
-            if (focused) {
-                drawCircle(
-                    color = focusHaloColor.copy(alpha = 0.92f),
-                    radius = this.size.minDimension * 0.42f,
-                    style = Stroke(3.dp.toPx())
+
+    val latestConnected by rememberUpdatedState(connected)
+    val latestEnabled by rememberUpdatedState(enabled && !busy)
+    val latestOnClick by rememberUpdatedState(onClick)
+
+    Box(
+        modifier = modifier
+            .size(width = width, height = height)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .then(
+                if (connected) {
+                    Modifier.shadow(
+                        elevation = 14.dp,
+                        shape = RoundedCornerShape(999.dp),
+                        ambientColor = Color(0xFF606CF8),
+                        spotColor = Color(0xFF5B6CF9)
+                    )
+                } else Modifier
+            )
+            .clip(RoundedCornerShape(999.dp))
+            .background(Brush.horizontalGradient(listOf(trackStart, trackEnd)))
+            .border(
+                width = if (focused) 3.dp else 1.5.dp,
+                color = borderColor,
+                shape = RoundedCornerShape(999.dp)
+            )
+            .semantics(mergeDescendants = true) {
+                contentDescription = actionLabel
+                stateDescription = if (connected) "Connected" else if (busy) actionLabel else "Disconnected"
+            }
+            .clickable(
+                enabled = enabled && !busy,
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Switch,
+                onClickLabel = actionLabel,
+                onClick = onClick
+            )
+            .pointerInput(maxTravelPx) {
+                var startBase = 0f
+                var totalDx = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        if (!latestEnabled) return@detectHorizontalDragGestures
+                        startBase = if (latestConnected) 1f else 0f
+                        totalDx = 0f
+                        dragProgress = startBase
+                    },
+                    onHorizontalDrag = { change, dragAmount ->
+                        if (!latestEnabled || dragProgress == null) return@detectHorizontalDragGestures
+                        change.consume()
+                        totalDx += dragAmount
+                        dragProgress = (startBase + totalDx / maxTravelPx).coerceIn(0f, 1f)
+                    },
+                    onDragEnd = {
+                        val finalPos = dragProgress
+                        dragProgress = null
+                        if (finalPos != null && latestEnabled) {
+                            if (!latestConnected && finalPos >= 0.42f) {
+                                latestOnClick()
+                            } else if (latestConnected && finalPos <= 0.58f) {
+                                latestOnClick()
+                            }
+                        }
+                    },
+                    onDragCancel = {
+                        dragProgress = null
+                    }
+                )
+            },
+        contentAlignment = Alignment.CenterStart
+    ) {
+        // Disconnected subtle slide chevrons cue
+        if (!connected && !busy) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ChevronRight,
+                    contentDescription = null,
+                    tint = (if (dark) Color(0xFF94A3B8) else Color(0xFF475569)).copy(alpha = 0.55f),
+                    modifier = Modifier.size(18.dp)
+                )
+                Icon(
+                    imageVector = Icons.Default.ChevronRight,
+                    contentDescription = null,
+                    tint = (if (dark) Color(0xFF94A3B8) else Color(0xFF475569)).copy(alpha = 0.32f),
+                    modifier = Modifier
+                        .offset(x = (-8).dp)
+                        .size(18.dp)
                 )
             }
         }
-        if (busy) ConnectingRing(Modifier.fillMaxSize(), color)
+
+        // Connected comet / shooting-star sparkles gliding behind the glowing white orb
+        if (connected) {
+            ConnectedCometSparkles(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(0.62f)
+                    .align(Alignment.CenterStart)
+            )
+        }
+
+        // Sliding circular orb thumb
         Box(
-            modifier = Modifier.fillMaxSize(0.70f)
-                .graphicsLayer { scaleX = pressScale.value; scaleY = pressScale.value }
-                .clip(CircleShape).background(buttonBrush)
-                .clickable(enabled = enabled && !busy, interactionSource = interactionSource,
-                    indication = rememberRipple(color = targetColor), onClick = onClick),
+            modifier = Modifier
+                .padding(inset)
+                .offset { IntOffset((animatedProgress * maxTravelPx).roundToInt(), 0) }
+                .size(thumbSize)
+                .shadow(
+                    elevation = if (connected) 10.dp else 5.dp,
+                    shape = CircleShape,
+                    ambientColor = if (connected) Color.White else Color.Black,
+                    spotColor = if (connected) Color.White else Color.Black
+                )
+                .clip(CircleShape)
+                .background(
+                    if (connected) {
+                        Brush.radialGradient(listOf(Color.White, Color(0xFFF4F7FF)))
+                    } else if (busy) {
+                        Brush.radialGradient(listOf(Color.White, Color(0xFFFEF3C7)))
+                    } else {
+                        Brush.radialGradient(listOf(Color(0xFFF8FAFC), Color(0xFFCBD5E1)))
+                    }
+                ),
             contentAlignment = Alignment.Center
         ) {
-            Canvas(Modifier.fillMaxSize()) {
-                drawCircle(color.value, radius = this.size.minDimension / 2 - 4.dp.toPx(),
-                    style = Stroke(3.dp.toPx()))
+            if (busy) {
+                ConnectingThumbRing(Modifier.fillMaxSize())
             }
-            Icon(Icons.Default.Power,
-                contentDescription = when (connectionState) {
-                    ConnectionState.CONNECTED -> "Disconnect"
-                    ConnectionState.DISCONNECTING -> "Disconnecting..."
-                    ConnectionState.CONNECTING -> "Connecting..."
-                    else -> "Connect"
-                }, modifier = Modifier.fillMaxSize(0.36f), tint = targetColor)
+            if (powerAlpha > 0.02f) {
+                Icon(
+                    imageVector = Icons.Default.PowerSettingsNew,
+                    contentDescription = null,
+                    tint = if (busy) ConnectingAmber else Color(0xFF334155),
+                    modifier = Modifier
+                        .size(thumbSize * 0.44f)
+                        .graphicsLayer {
+                            alpha = powerAlpha
+                            val s = 0.72f + 0.28f * powerAlpha
+                            scaleX = s
+                            scaleY = s
+                        }
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun ConnectingRing(modifier: Modifier, color: State<Color>) {
-    // Only this layer moves. Leaving the busy state disposes its animation.
-    val transition = rememberInfiniteTransition(label = "connectionProgress")
-    val angle = transition.animateFloat(0f, 360f,
-        infiniteRepeatable(tween(1400, easing = LinearEasing)), label = "rotation")
-    Canvas(modifier.padding(6.dp).graphicsLayer { rotationZ = angle.value }) {
-        drawArc(color.value.copy(alpha = 0.55f), -90f, 80f, false,
-            style = Stroke(2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round))
+private fun ConnectedCometSparkles(modifier: Modifier) {
+    val transition = rememberInfiniteTransition(label = "cometSparkles")
+    val clock by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2800, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "cometClock"
+    )
+
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        for (spark in CONNECTED_SPARKS) {
+            val t = ((clock * spark.speed) + spark.phaseOffset) % 1f
+            // Glide smoothly from near the white orb (right) leftward across the glowing blue track
+            val headX = w * (0.94f - t * 0.86f)
+            val y = h * spark.yFraction
+            val fade = when {
+                t < 0.16f -> t / 0.16f
+                t > 0.76f -> ((1f - t) / 0.24f).coerceIn(0f, 1f)
+                else -> 1f
+            }
+            val radiusPx = spark.radiusDp.dp.toPx()
+            val tailPx = spark.tailDp.dp.toPx()
+
+            // Luminous fading comet tail trailing behind the head (to the right)
+            drawLine(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.82f * fade),
+                        Color(0xFFDBEAFE).copy(alpha = 0.34f * fade),
+                        Color.Transparent
+                    ),
+                    startX = headX,
+                    endX = headX + tailPx
+                ),
+                start = Offset(headX, y),
+                end = Offset(headX + tailPx, y),
+                strokeWidth = radiusPx * 1.15f,
+                cap = StrokeCap.Round
+            )
+            // Soft outer halo around spark head
+            drawCircle(
+                color = Color(0xFFE0E7FF).copy(alpha = 0.48f * fade),
+                radius = radiusPx * 2.1f,
+                center = Offset(headX, y)
+            )
+            // Bright pure-white spark head
+            drawCircle(
+                color = Color.White.copy(alpha = 0.96f * fade),
+                radius = radiusPx,
+                center = Offset(headX, y)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ConnectingThumbRing(modifier: Modifier) {
+    val transition = rememberInfiniteTransition(label = "connectingThumb")
+    val angle by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing)),
+        label = "thumbSpin"
+    )
+    Canvas(modifier.padding(3.dp).graphicsLayer { rotationZ = angle }) {
+        drawArc(
+            color = ConnectingAmber,
+            startAngle = -90f,
+            sweepAngle = 110f,
+            useCenter = false,
+            style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
+        )
     }
 }

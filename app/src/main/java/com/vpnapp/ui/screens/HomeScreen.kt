@@ -217,8 +217,9 @@ fun HomeScreen(
                         connectionState = connectionState,
                         onClick = onToggleConnection,
                         enabled = selectedProfile != null || connected,
+                        width = 164.dp,
+                        height = 82.dp,
                         modifier = Modifier
-                            .size(132.dp)
                             .focusRequester(connectFocusRequester)
                     )
 
@@ -229,19 +230,33 @@ fun HomeScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
+                        val tvProfileCode = displayProfile?.let {
+                            CountryFlagParser.detectCountryCode(it.name, serverAddress = it.serverAddress)
+                        }.orEmpty()
+                        val tvProfileName = displayProfile?.let {
+                            if (tvProfileCode.isNotEmpty()) CountryFlagParser.stripFlagEmojis(it.name) else it.name
+                        } ?: "Select a profile"
                         Text(
                             if (connected) "Connected to" else "Selected profile",
                             style = MaterialTheme.typography.labelSmall,
                             color = CurrentTextSecondary
                         )
-                        Text(
-                            displayProfile?.name ?: "Select a profile",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = CurrentTextPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (tvProfileCode.isNotEmpty()) {
+                                CircularCountryFlag(countryCode = tvProfileCode, size = 24.dp)
+                            }
+                            Text(
+                                tvProfileName,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = CurrentTextPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                         if (displayProfile?.protocol == VpnProtocol.OPENCONNECT) {
                             val groupText = displayProfile.openConnectGroupLabel.ifBlank { displayProfile.openConnectGroup }
                             if (groupText.isNotBlank()) {
@@ -641,17 +656,36 @@ fun HomeScreen(
                     connectionState in listOf(ConnectionState.CONNECTED, ConnectionState.CONNECTING, ConnectionState.DISCONNECTING)
                 }
                 val displayProfile = activeProfile ?: selectedProfile
-                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ConnectionButton(connectionState = connectionState, onClick = onToggleConnection,
-                        enabled = selectedProfile != null || connected, modifier = Modifier.size(108.dp))
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val phoneProfileCode = displayProfile?.let {
+                    CountryFlagParser.detectCountryCode(it.name, serverAddress = it.serverAddress)
+                }.orEmpty()
+                val phoneProfileName = displayProfile?.let {
+                    if (phoneProfileCode.isNotEmpty()) CountryFlagParser.stripFlagEmojis(it.name) else it.name
+                } ?: "Select a profile"
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ConnectionButton(
+                        connectionState = connectionState,
+                        onClick = onToggleConnection,
+                        enabled = selectedProfile != null || connected,
+                        width = 130.dp,
+                        height = 66.dp
+                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         ConnectionStatusIndicator(connectionState = connectionState, compact = true)
                         Text(if (connected) "Connected to" else "Selected profile",
                             style = MaterialTheme.typography.labelSmall, color = CurrentTextSecondary)
-                        Text(displayProfile?.name ?: "Select a profile", style = MaterialTheme.typography.titleSmall,
-                            color = CurrentTextPrimary, fontWeight = FontWeight.SemiBold,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (phoneProfileCode.isNotEmpty()) {
+                                CircularCountryFlag(countryCode = phoneProfileCode, size = 22.dp)
+                            }
+                            Text(phoneProfileName, style = MaterialTheme.typography.titleSmall,
+                                color = CurrentTextPrimary, fontWeight = FontWeight.SemiBold,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
                         if (displayProfile?.protocol == VpnProtocol.OPENCONNECT) {
                             val groupText = displayProfile.openConnectGroupLabel.ifBlank { displayProfile.openConnectGroup }
                             if (groupText.isNotBlank()) {
@@ -1535,7 +1569,7 @@ private fun IpAddressDisplay(
                             color = CurrentTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     countryCode?.takeIf { it.length == 2 }?.let {
-                        Text(getFlagEmoji(it.uppercase(Locale.ROOT)), style = MaterialTheme.typography.titleMedium)
+                        CircularCountryFlag(countryCode = it.uppercase(Locale.ROOT), size = 30.dp)
                     }
                     Column(Modifier.widthIn(min = 68.dp).heightIn(min = 48.dp).appClickable(onClick = onPingClick),
                         verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {

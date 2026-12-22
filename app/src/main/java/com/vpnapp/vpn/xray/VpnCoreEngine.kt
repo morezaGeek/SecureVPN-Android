@@ -24,8 +24,8 @@ enum class ActiveCoreEngine {
 
 object VpnCoreEngine {
     const val PREFERENCE_KEY = "vpn_core_engine"
-    const val SINGBOX_VERSION = "1.14.9-lx.55"
-    const val XRAY_VERSION = "26.11.9"
+    const val SINGBOX_VERSION = "1.14.10-lx.60"
+    const val XRAY_VERSION = "26.12.22"
 
     fun supportsXray(protocol: VpnProtocol): Boolean = protocol in setOf(
         VpnProtocol.VLESS,

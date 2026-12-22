@@ -136,11 +136,42 @@ fun ProfileCard(
                     )
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.Top
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                val detectedCode = CountryFlagParser.detectCountryCode(
+                    name = profile.name,
+                    serverAddress = profile.serverAddress
+                )
+                val displayName = if (detectedCode.isNotEmpty()) {
+                    CountryFlagParser.stripFlagEmojis(profile.name)
+                } else {
+                    profile.name
+                }
+                Box(contentAlignment = Alignment.Center) {
+                    CircularCountryFlag(countryCode = detectedCode, size = 34.dp)
+                    if (isSelected) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .size(15.dp)
+                                .clip(androidx.compose.foundation.shape.CircleShape)
+                                .background(
+                                    if (connectionState == ConnectionState.CONNECTED) StatusConnected else CurrentAccent
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(10.dp)
+                            )
+                        }
+                    }
+                }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = profile.name,
+                        text = displayName,
                         style = MaterialTheme.typography.titleSmall,
                         fontFamily = mono,
                         fontWeight = FontWeight.SemiBold,

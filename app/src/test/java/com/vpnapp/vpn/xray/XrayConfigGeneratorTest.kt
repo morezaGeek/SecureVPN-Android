@@ -69,9 +69,12 @@ class XrayConfigGeneratorTest {
         assertEquals(2, json.getJSONArray("inbounds").length())
         val proxy = json.getJSONArray("outbounds").getJSONObject(0)
         assertEquals("vless", proxy.getString("protocol"))
-        val vnext = proxy.getJSONObject("settings").getJSONArray("vnext").getJSONObject(0)
-        assertEquals("104.21.58.52", vnext.getString("address"))
-        assertEquals(443, vnext.getInt("port"))
+        val settings = proxy.getJSONObject("settings")
+        assertFalse("Xray v26.12+ removed VLESS settings.vnext", settings.has("vnext"))
+        assertEquals("104.21.58.52", settings.getString("address"))
+        assertEquals(443, settings.getInt("port"))
+        assertEquals("11111111-2222-3333-4444-555555555555", settings.getString("id"))
+        assertEquals("none", settings.getString("encryption"))
 
         val stream = proxy.getJSONObject("streamSettings")
         assertEquals("xhttp", stream.getString("network"))
@@ -114,7 +117,45 @@ class XrayConfigGeneratorTest {
             password = "pass"
         )
         val ssJson = JSONObject(XrayConfigGenerator.generate(ss, socksPort = 19001))
-        assertEquals("shadowsocks", ssJson.getJSONArray("outbounds").getJSONObject(0).getString("protocol"))
+        val ssOut = ssJson.getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("shadowsocks", ssOut.getString("protocol"))
+        val ssSettings = ssOut.getJSONObject("settings")
+        assertFalse("Xray v26.12+ uses flat Shadowsocks settings", ssSettings.has("servers"))
+        assertEquals("1.2.3.4", ssSettings.getString("address"))
+        assertEquals(8388, ssSettings.getInt("port"))
+        assertEquals("aes-256-gcm", ssSettings.getString("method"))
+        assertEquals("pass", ssSettings.getString("password"))
+
+        val vmess = VpnProfile(
+            name = "VMess",
+            serverAddress = "1.2.3.5",
+            port = 443,
+            protocol = VpnProtocol.VMESS,
+            v2rayUuid = "11111111-2222-3333-4444-555555555555",
+            v2rayNetwork = "ws",
+            v2rayTls = "tls",
+            v2raySecurity = "auto"
+        )
+        val vmessOut = JSONObject(XrayConfigGenerator.generate(vmess, socksPort = 19002))
+            .getJSONArray("outbounds").getJSONObject(0)
+        val vmessSettings = vmessOut.getJSONObject("settings")
+        assertFalse("Xray v26.12+ removed VMess settings.vnext", vmessSettings.has("vnext"))
+        assertEquals("1.2.3.5", vmessSettings.getString("address"))
+        assertEquals("11111111-2222-3333-4444-555555555555", vmessSettings.getString("id"))
+
+        val trojan = VpnProfile(
+            name = "Trojan",
+            serverAddress = "1.2.3.6",
+            port = 443,
+            protocol = VpnProtocol.TROJAN,
+            password = "secret"
+        )
+        val trojanOut = JSONObject(XrayConfigGenerator.generate(trojan, socksPort = 19003))
+            .getJSONArray("outbounds").getJSONObject(0)
+        val trojanSettings = trojanOut.getJSONObject("settings")
+        assertFalse("Xray v26.12+ uses flat Trojan settings", trojanSettings.has("servers"))
+        assertEquals("1.2.3.6", trojanSettings.getString("address"))
+        assertEquals("secret", trojanSettings.getString("password"))
     }
 
     @Test

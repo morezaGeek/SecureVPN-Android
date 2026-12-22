@@ -7,8 +7,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Generates native XTLS/Xray-core v26.11.9 JSON configurations for Android dual-core mode
- * and Xray real-delay tests.
+ * Generates native XTLS/Xray-core v26.12.22 JSON configurations for Android dual-core mode
+ * and Xray real-delay tests (using flat outbound "settings" required by Xray v26.12+).
  */
 object XrayConfigGenerator {
     private val ipv4Literal = Regex("^\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}$")
@@ -102,55 +102,49 @@ object XrayConfigGenerator {
         when (profile.protocol) {
             VpnProtocol.VLESS -> {
                 val enc = profile.vlessEncryption.trim().ifEmpty { "none" }
-                val user = JSONObject().apply {
-                    put("id", profile.v2rayUuid)
-                    put("encryption", enc)
-                    if (profile.v2rayFlow.isNotBlank()) {
-                        put("flow", profile.v2rayFlow.trim())
-                    }
-                }
+                val rawNet = profile.v2rayNetwork.lowercase().ifBlank { "tcp" }
                 outbound.put("protocol", "vless")
-                outbound.put("settings", JSONObject().put("vnext", JSONArray().put(JSONObject().apply {
+                outbound.put("settings", JSONObject().apply {
                     put("address", profile.serverAddress)
                     put("port", profile.port)
-                    put("users", JSONArray().put(user))
-                })))
+                    put("id", profile.v2rayUuid)
+                    put("encryption", enc)
+                    if ((rawNet == "tcp" || rawNet == "raw") && profile.v2rayFlow.isNotBlank()) {
+                        put("flow", profile.v2rayFlow.trim())
+                    }
+                })
                 outbound.put("streamSettings", buildStreamSettings(profile))
             }
 
             VpnProtocol.VMESS -> {
-                val user = JSONObject().apply {
-                    put("id", profile.v2rayUuid)
-                    put("alterId", profile.v2rayAlterId)
-                    put("security", profile.v2raySecurity.ifBlank { "auto" })
-                }
                 outbound.put("protocol", "vmess")
-                outbound.put("settings", JSONObject().put("vnext", JSONArray().put(JSONObject().apply {
+                outbound.put("settings", JSONObject().apply {
                     put("address", profile.serverAddress)
                     put("port", profile.port)
-                    put("users", JSONArray().put(user))
-                })))
+                    put("id", profile.v2rayUuid)
+                    put("security", profile.v2raySecurity.ifBlank { "auto" })
+                })
                 outbound.put("streamSettings", buildStreamSettings(profile))
             }
 
             VpnProtocol.TROJAN -> {
                 outbound.put("protocol", "trojan")
-                outbound.put("settings", JSONObject().put("servers", JSONArray().put(JSONObject().apply {
+                outbound.put("settings", JSONObject().apply {
                     put("address", profile.serverAddress)
                     put("port", profile.port)
                     put("password", profile.password)
-                })))
+                })
                 outbound.put("streamSettings", buildStreamSettings(profile, defaultTls = true))
             }
 
             VpnProtocol.SHADOWSOCKS -> {
                 outbound.put("protocol", "shadowsocks")
-                outbound.put("settings", JSONObject().put("servers", JSONArray().put(JSONObject().apply {
+                outbound.put("settings", JSONObject().apply {
                     put("address", profile.serverAddress)
                     put("port", profile.port)
-                    put("method", profile.username)
+                    put("method", profile.username.ifBlank { "aes-256-gcm" })
                     put("password", profile.password)
-                })))
+                })
             }
 
             else -> throw IllegalArgumentException("Unsupported Xray protocol: ${profile.protocol}")

@@ -1,8 +1,8 @@
 {
   "project": "XTLS/Xray-core",
-  "version": "26.11.9",
-  "source_tag": "v26.11.9",
-  "source_url": "https://github.com/XTLS/Xray-core/tree/v26.11.9",
+  "version": "26.12.22",
+  "source_tag": "v26.12.22",
+  "source_url": "https://github.com/XTLS/Xray-core/tree/v26.12.22",
   "go": "1.27.2",
   "ndk": "30.0.16248370",
   "android_api": 26,
@@ -10,22 +10,22 @@
   "android_socket_protect": "scripts/xray-android-protect.go (SCM_RIGHTS over XRAY_PROTECT_SOCK -> VpnService.protect)",
   "binaries": {
     "arm64-v8a": {
-      "size": 33713912,
-      "sha256": "086547995c4210c80c4056a8160f329a706948c1cb9b33ed1f64bbd18863adaf"
+      "size": 34914552,
+      "sha256": "a16a16c4fb19c5f079e3645da4b13720b20d7e7bbb4d6855efd06e9d1a4a9f08"
     },
     "armeabi-v7a": {
-      "size": 33008016,
-      "sha256": "ca39ae7e1a2855a5935688e3ff456dd4ddd90564305f1d3d57f1df7d61ecd5c4"
+      "size": 34104136,
+      "sha256": "89b75cd6bf4dc42db5b4368343d9c0ac584d0972939563082d4d475df8d7ead6"
     },
     "x86": {
-      "size": 33006528,
-      "sha256": "0e75d8f6415d6334ba756da9d3891ccab322158d1cf34c6fd3dfead6f68d05f5"
+      "size": 34113120,
+      "sha256": "36cad3939445f33da68fc1bc624c03588ae1e3dace21b6c931f803a8bbeba6f5"
     },
     "x86_64": {
-      "size": 36059512,
-      "sha256": "575026490fc02182a7d9709e9deb5c6872c8634b22c3e4e62157fe2d8a23c4c5"
+      "size": 37345816,
+      "sha256": "d7ca29502241a86f7476b0ba3512cac5d4ed990c8c4d07608210a8b29bfb3075"
     }
   },
-  "release": "https://github.com/morezaGeek/SecureVPN-Android/releases/tag/v1.1.20",
+  "release": "https://github.com/morezaGeek/SecureVPN-Android/releases/tag/v1.1.21",
   "note": "Standalone Android executable packaged as jniLibs/<abi>/libxray.so with 16 KB PT_LOAD & GNU_RELRO alignment across all four ABIs (verified by audit-bundle-native.py). Matching debug symbols retained separately."
 }

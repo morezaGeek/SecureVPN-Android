@@ -1,8 +1,8 @@
 {
   "project": "Leadaxe/sing-box-lx",
-  "version": "1.14.9-lx.55-securevpn.16k",
-  "source_tag": "v1.14.9-lx.55",
-  "source_url": "https://github.com/Leadaxe/sing-box-lx/tree/v1.14.9-lx.55",
+  "version": "1.14.10-lx.60-securevpn.16k",
+  "source_tag": "v1.14.10-lx.60",
+  "source_url": "https://github.com/Leadaxe/sing-box-lx/tree/v1.14.10-lx.60",
   "go": "1.27.2",
   "ndk": "30.0.16248370",
   "android_api": 26,
@@ -15,9 +15,14 @@
       "117243aa02fa2915cb53d1d4549bfca3a3ebf238"
     ],
     [
+      "submodules/sing-quic",
+      "sing-quic-lx",
+      "39411bc86807817fde6338024bdfc4427e3d3587"
+    ],
+    [
       "submodules/sing-tun",
       "sing-tun-lx",
-      "cab9bc0fdbe80144e8e04b5310072b98ef29f31b"
+      "26306a0826c3d18cdc7d14eaa3e2fb89ac919459"
     ],
     [
       "submodules/utls",
@@ -27,16 +32,15 @@
     [
       "submodules/wireguard-go",
       "wireguard-go-awg2-lx",
-      "65816f192a26321faeb71e6da95874f2184c54bc"
+      "b7b549064094b3eb40cd9655a4e34ace277d7601"
     ]
   ],
-  "sha256": "876dd9cd4a4c9520165938328845de05000616d6e7e4e3a5c89fd31c83a15598",
-  "release": "https://github.com/morezaGeek/SecureVPN-Android/releases/tag/v1.1.20",
-  "note": "Rebuilt from source for all four Android ABIs with explicit PT_LOAD/RELRO 16 KB alignment; all 64-bit ABIs pass audit-bundle-native.py (PT_LOAD 16384, GNU_RELRO end 16 KB aligned). Matching debug symbols retained separately.",
+  "sha256": "1822aacb663ef1f85696cf592b6a9ef2e374c66361707de2f7124a97fee86924",
+  "release": "https://github.com/morezaGeek/SecureVPN-Android/releases/tag/v1.1.21",
+  "note": "Rebuilt from source for all four Android ABIs with explicit PT_LOAD/RELRO 16 KB alignment; all 64-bit ABIs pass audit-bundle-native.py (PT_LOAD 16384, GNU_RELRO end 16 KB aligned).",
   "previous": {
-    "version": "1.14.4-lx.35-securevpn.16k",
-    "sha256": "1688b0176713796452b76c4603010f5a8e83b564ceb0bcc98ddc7df654e9f134",
-    "release": "https://github.com/morezaGeek/SecureVPN-Android/releases/tag/v1.1.14",
-    "asset": "libbox-securevpn-1.1.14.aar"
+    "version": "1.14.9-lx.55-securevpn.16k",
+    "sha256": "876dd9cd4a4c9520165938328845de05000616d6e7e4e3a5c89fd31c83a15598",
+    "release": "https://github.com/morezaGeek/SecureVPN-Android/releases/tag/v1.1.20"
   }
 }

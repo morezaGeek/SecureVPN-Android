@@ -28,16 +28,21 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.vpnapp.BuildConfig
 import com.vpnapp.data.VpnProtocol
 import com.vpnapp.ui.components.ProtocolSelectorCard
 import com.vpnapp.ui.theme.*
 import com.vpnapp.ui.tv.rememberTvTextFieldEditState
 import com.vpnapp.ui.tv.tvFocusHighlight
 import com.vpnapp.ui.tv.tvTextFieldNavigation
+import com.vpnapp.update.CoreReleaseStatus
+import com.vpnapp.update.CoreUpdateChecker
+import com.vpnapp.update.CoreUpdateReport
 import com.vpnapp.vpn.TunnelPreferences
 import com.vpnapp.vpn.singbox.TunnelDns
 import com.vpnapp.vpn.xray.VpnCoreEngine
 import com.vpnapp.vpn.xray.VpnCoreMode
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -264,6 +269,8 @@ fun SettingsScreen(
                     modifier = Modifier.padding(16.dp)
                 )
             }
+
+            CoreUpdatesSection(onOpenAppUpdate = onCheckForUpdates)
             
             SettingsSection(title = "IP Routing") {
                 SettingsToggle(
@@ -826,6 +833,228 @@ private fun MtuSetting(label: String, savedMtu: Int, onApply: (Int) -> Unit) {
             enabled = valid && mtu != savedMtu,
             modifier = Modifier.tvFocusHighlight(RoundedCornerShape(20.dp))
         ) { Text("Apply") }
+    }
+}
+
+@Composable
+private fun CoreUpdatesSection(onOpenAppUpdate: (() -> Unit)?) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var checking by remember { mutableStateOf(false) }
+    var report by remember { mutableStateOf<CoreUpdateReport?>(CoreUpdateChecker.cachedReport) }
+
+    LaunchedEffect(Unit) {
+        if (report == null) {
+            checking = true
+            try {
+                report = CoreUpdateChecker.checkAll(forceRefresh = false)
+            } finally {
+                checking = false
+            }
+        }
+    }
+
+    SettingsSection(title = "Core Updates") {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "sing-box & Xray-core",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = CurrentTextPrimary
+                    )
+                    Text(
+                        text = "Check latest official upstream releases",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CurrentTextMuted
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        if (!checking) {
+                            scope.launch {
+                                checking = true
+                                try {
+                                    report = CoreUpdateChecker.checkAll(forceRefresh = true)
+                                } finally {
+                                    checking = false
+                                }
+                            }
+                        }
+                    },
+                    enabled = !checking,
+                    modifier = Modifier.tvFocusHighlight(RoundedCornerShape(16.dp)),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    if (checking) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = CurrentAccent
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (checking) "Checking…" else "Check Core Updates",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+
+            CoreStatusRow(
+                name = "sing-box",
+                currentVersion = VpnCoreEngine.SINGBOX_VERSION,
+                status = report?.singbox,
+                checking = checking
+            )
+            Divider(color = CurrentSurfaceVariant)
+            CoreStatusRow(
+                name = "Xray-core",
+                currentVersion = VpnCoreEngine.XRAY_VERSION,
+                status = report?.xray,
+                checking = checking
+            )
+
+            val appUpdateVer = report?.appUpdateVersion
+            if (appUpdateVer != null && onOpenAppUpdate != null) {
+                Button(
+                    onClick = onOpenAppUpdate,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvFocusHighlight(RoundedCornerShape(14.dp)),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CurrentAccent,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Download & Install SecureVPN v$appUpdateVer")
+                }
+            } else if (report?.anyCoreUpdateAvailable == true && onOpenAppUpdate != null) {
+                OutlinedButton(
+                    onClick = onOpenAppUpdate,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvFocusHighlight(RoundedCornerShape(14.dp)),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        if (BuildConfig.GITHUB_UPDATES) "Check GitHub App Release for Core Package"
+                        else "Open Google Play Updates"
+                    )
+                }
+            }
+
+            Text(
+                text = "Android 10+ security (W^X) requires native VPN cores to be signed inside the APK. New core versions are delivered automatically via signed SecureVPN releases.",
+                color = CurrentTextMuted,
+                style = MaterialTheme.typography.labelSmall
+            )
+        }
+    }
+}
+
+@Composable
+private fun CoreStatusRow(
+    name: String,
+    currentVersion: String,
+    status: CoreReleaseStatus?,
+    checking: Boolean
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = name,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = CurrentTextPrimary
+            )
+            Text(
+                text = "Installed: $currentVersion",
+                style = MaterialTheme.typography.labelSmall,
+                color = CurrentTextSecondary
+            )
+        }
+        when {
+            checking && status == null -> {
+                Text(
+                    text = "Checking…",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = CurrentTextMuted
+                )
+            }
+            status?.error != null -> {
+                Text(
+                    text = "Check failed",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = DisconnectedRed
+                )
+            }
+            status?.updateAvailable == true -> {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = CurrentAccent.copy(alpha = 0.14f)
+                ) {
+                    Text(
+                        text = "Latest: ${status.latestVersion}",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = CurrentAccent,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+            status != null -> {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CheckCircle,
+                        contentDescription = null,
+                        tint = ConnectedGreen,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = "Up to date",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = ConnectedGreen
+                    )
+                }
+            }
+            else -> {
+                Text(
+                    text = "Not checked",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CurrentTextMuted
+                )
+            }
+        }
     }
 }
 
