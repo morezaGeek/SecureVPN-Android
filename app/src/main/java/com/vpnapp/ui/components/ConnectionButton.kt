@@ -43,20 +43,20 @@ import kotlin.math.roundToInt
 
 private data class CometSparkSpec(
     val yFraction: Float,
-    val phaseOffset: Float,
-    val speed: Float,
+    val durationMs: Int,
+    val offsetMs: Int,
     val radiusDp: Float,
     val tailDp: Float
 )
 
 private val CONNECTED_SPARKS = listOf(
-    CometSparkSpec(0.22f, 0.05f, 1.00f, 1.9f, 14f),
-    CometSparkSpec(0.35f, 0.42f, 0.82f, 1.4f, 10f),
-    CometSparkSpec(0.49f, 0.18f, 1.18f, 2.2f, 17f),
-    CometSparkSpec(0.58f, 0.67f, 0.94f, 1.6f, 12f),
-    CometSparkSpec(0.72f, 0.31f, 1.06f, 1.6f, 13f),
-    CometSparkSpec(0.28f, 0.79f, 0.76f, 1.3f, 9f),
-    CometSparkSpec(0.66f, 0.91f, 0.88f, 1.4f, 11f)
+    CometSparkSpec(0.22f, 2400,  150, 1.9f, 14f),
+    CometSparkSpec(0.35f, 3100, 1300, 1.4f, 10f),
+    CometSparkSpec(0.49f, 2100,  420, 2.2f, 17f),
+    CometSparkSpec(0.58f, 2800, 1850, 1.6f, 12f),
+    CometSparkSpec(0.72f, 2500,  780, 1.6f, 13f),
+    CometSparkSpec(0.28f, 3300, 2600, 1.3f,  9f),
+    CometSparkSpec(0.66f, 2900, 2350, 1.4f, 11f)
 )
 
 /**
@@ -315,29 +315,42 @@ fun ConnectionButton(
 @Composable
 private fun ConnectedCometSparkles(modifier: Modifier) {
     val transition = rememberInfiniteTransition(label = "cometSparkles")
-    val clock by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2800, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "cometClock"
-    )
+    // Each spark runs on its own independent 0f..1f cycle (with StartOffset) so it fades out
+    // completely at 1f and re-enters invisibly at 0f with zero global loop reset or jump.
+    val sparkProgresses = CONNECTED_SPARKS.mapIndexed { index, spark ->
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = spark.durationMs, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+                initialStartOffset = StartOffset(spark.offsetMs, StartOffsetType.FastForward)
+            ),
+            label = "cometSpark$index"
+        )
+    }
 
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        for (spark in CONNECTED_SPARKS) {
-            val t = ((clock * spark.speed) + spark.phaseOffset) % 1f
-            // Glide smoothly from near the white orb (right) leftward across the glowing blue track
-            val headX = w * (0.94f - t * 0.86f)
+        CONNECTED_SPARKS.forEachIndexed { index, spark ->
+            val t = sparkProgresses[index].value
+            // Glide continuously from behind the white orb (right) leftward across the blue track.
+            val headX = w * (0.98f - t * 0.92f)
             val y = h * spark.yFraction
             val fade = when {
-                t < 0.16f -> t / 0.16f
-                t > 0.76f -> ((1f - t) / 0.24f).coerceIn(0f, 1f)
+                t < 0.18f -> {
+                    val u = (t / 0.18f).coerceIn(0f, 1f)
+                    u * u * (3f - 2f * u)
+                }
+                t > 0.74f -> {
+                    val u = ((1f - t) / 0.26f).coerceIn(0f, 1f)
+                    u * u * (3f - 2f * u)
+                }
                 else -> 1f
             }
+            if (fade <= 0.005f) return@forEachIndexed
+
             val radiusPx = spark.radiusDp.dp.toPx()
             val tailPx = spark.tailDp.dp.toPx()
 
