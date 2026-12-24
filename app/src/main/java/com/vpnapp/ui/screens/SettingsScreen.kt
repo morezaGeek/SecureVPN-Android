@@ -39,6 +39,9 @@ import com.vpnapp.update.CoreReleaseStatus
 import com.vpnapp.update.CoreUpdateChecker
 import com.vpnapp.update.CoreUpdateReport
 import com.vpnapp.vpn.TunnelPreferences
+import com.vpnapp.vpn.singbox.IranRulesManager
+import com.vpnapp.vpn.singbox.IranRulesProgress
+import com.vpnapp.vpn.singbox.IranRulesStatus
 import com.vpnapp.vpn.singbox.TunnelDns
 import com.vpnapp.vpn.xray.VpnCoreEngine
 import com.vpnapp.vpn.xray.VpnCoreMode
@@ -64,6 +67,7 @@ fun SettingsScreen(
     onTcpNoDelayChange: (Boolean) -> Unit,
     onBypassIranChange: (Boolean) -> Unit,
     onBypassPrivateIpsChange: (Boolean) -> Unit,
+    onIranRulesUpdated: () -> Unit = {},
     onNavigateToSplitTunnel: () -> Unit,
     onOpenPrivacyPolicy: () -> Unit = {},
     onNavigateBack: () -> Unit,
@@ -154,6 +158,44 @@ fun SettingsScreen(
             }
             // Connection settings
             SettingsSection(title = "Connection") {
+                // Bypass Iran Routes (top priority routing switch)
+                SettingsToggle(
+                    title = "Bypass Iran Routes",
+                    subtitle = if (bypassIran) "Gov, bank, payment & Iran-hosted IPs go direct · Foreign .ir stays on VPN" else "Iranian sites go through VPN · LAN is separate",
+                    icon = Icons.Default.Public,
+                    checked = bypassIran,
+                    onCheckedChange = onBypassIranChange
+                )
+
+                Divider(color = CurrentSurfaceVariant)
+
+                IranRoutingRulesInlineCard(onRulesUpdated = onIranRulesUpdated)
+
+                Divider(color = CurrentSurfaceVariant)
+
+                SettingsToggle(
+                    title = "Bypass LAN",
+                    subtitle = if (bypassPrivateIps) "Local network devices (e.g. 192.168.x.x) are reachable" else "Local network traffic is routed through VPN",
+                    icon = Icons.Default.Router,
+                    checked = bypassPrivateIps,
+                    onCheckedChange = onBypassPrivateIpsChange
+                )
+
+                Divider(color = CurrentSurfaceVariant)
+
+                // Split Tunneling
+                SettingsItem(
+                    title = "Split Tunneling",
+                    subtitle = if (excludedApps.isEmpty()) 
+                        "Select apps to bypass VPN" 
+                    else 
+                        "${excludedApps.size} apps bypassing VPN",
+                    icon = Icons.Default.CallSplit,
+                    onClick = onNavigateToSplitTunnel
+                )
+
+                Divider(color = CurrentSurfaceVariant)
+
                 // Always-on VPN & Kill Switch - Opens Android VPN Settings
                 SettingsItem(
                     title = "Always-on VPN & Kill Switch",
@@ -185,40 +227,7 @@ fun SettingsScreen(
                         }
                     }
                 )
-                
-                Divider(color = CurrentSurfaceVariant)
-                
-                // Split Tunneling
-                SettingsItem(
-                    title = "Split Tunneling",
-                    subtitle = if (excludedApps.isEmpty()) 
-                        "Select apps to bypass VPN" 
-                    else 
-                        "${excludedApps.size} apps bypassing VPN",
-                    icon = Icons.Default.CallSplit,
-                    onClick = onNavigateToSplitTunnel
-                )
-                
-                Divider(color = CurrentSurfaceVariant)
-                
-                // Bypass Iran Domains
-                SettingsToggle(
-                    title = "Bypass Iran Routes",
-                    subtitle = if (bypassIran) "Iranian public IPs and sites go direct · LAN is separate" else "Iranian sites go through VPN · LAN is separate",
-                    icon = Icons.Default.Public,
-                    checked = bypassIran,
-                    onCheckedChange = onBypassIranChange
-                )
-                
-                Divider(color = CurrentSurfaceVariant)
-                
-                SettingsToggle(
-                    title = "Bypass LAN",
-                    subtitle = if (bypassPrivateIps) "Local network devices (e.g. 192.168.x.x) are reachable" else "Local network traffic is routed through VPN",
-                    icon = Icons.Default.Router,
-                    checked = bypassPrivateIps,
-                    onCheckedChange = onBypassPrivateIpsChange
-                )
+
                 Text(
                     text = "V2Ray route changes apply to the active connection; existing connections may briefly restart. Other protocols apply changes on reconnect.",
                     color = CurrentTextSecondary,
@@ -833,6 +842,213 @@ private fun MtuSetting(label: String, savedMtu: Int, onApply: (Int) -> Unit) {
             enabled = valid && mtu != savedMtu,
             modifier = Modifier.tvFocusHighlight(RoundedCornerShape(20.dp))
         ) { Text("Apply") }
+    }
+}
+
+@Composable
+private fun IranRoutingRulesInlineCard(onRulesUpdated: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var status by remember { mutableStateOf<IranRulesStatus?>(IranRulesManager.cachedStatus) }
+    var checking by remember { mutableStateOf(false) }
+    var updating by remember { mutableStateOf(false) }
+    var progress by remember { mutableStateOf<IranRulesProgress?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        if (status == null) {
+            checking = true
+            try {
+                status = IranRulesManager.checkForUpdates(context, forceRefresh = false)
+            } finally {
+                checking = false
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(CurrentSurfaceVariant),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Rule,
+                        contentDescription = null,
+                        tint = CurrentAccent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Column {
+                    Text(
+                        text = "Iran Routing Rules",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = CurrentTextPrimary
+                    )
+                    val verLabel = status?.currentVersion?.let { "v$it" } ?: "Bundled"
+                    val countLabel = "${status?.rulesCount ?: IranRulesManager.RULE_SETS.size} binary sets"
+                    Text(
+                        text = "$verLabel · $countLabel · ${IranRulesManager.RULES_REPO}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CurrentTextMuted
+                    )
+                }
+            }
+
+            OutlinedButton(
+                onClick = {
+                    if (!checking && !updating) {
+                        notice = null
+                        errorMsg = null
+                        scope.launch {
+                            checking = true
+                            try {
+                                status = IranRulesManager.checkForUpdates(context, forceRefresh = true)
+                            } finally {
+                                checking = false
+                            }
+                        }
+                    }
+                },
+                enabled = !checking && !updating,
+                modifier = Modifier.tvFocusHighlight(RoundedCornerShape(14.dp)),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                if (checking) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(13.dp),
+                        strokeWidth = 2.dp,
+                        color = CurrentAccent
+                    )
+                } else {
+                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
+                }
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    text = if (checking) "Checking…" else "Check Rules",
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
+        }
+
+        val currentStatus = status
+        when {
+            updating -> {
+                val p = progress
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
+                        color = CurrentAccent
+                    )
+                    Text(
+                        text = when (p?.phase) {
+                            "downloading" -> "Downloading ${p.completed + 1}/${p.total} (${p.currentFile})…"
+                            "installing" -> "Verifying & installing rules…"
+                            else -> "Checking latest Iran rules…"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CurrentAccent
+                    )
+                }
+            }
+            currentStatus?.updateAvailable == true && !currentStatus.latestVersion.isNullOrBlank() -> {
+                Button(
+                    onClick = {
+                        if (!updating) {
+                            notice = null
+                            errorMsg = null
+                            scope.launch {
+                                updating = true
+                                try {
+                                    val installed = IranRulesManager.installUpdate(context) { prog ->
+                                        progress = prog
+                                    }
+                                    status = IranRulesManager.cachedStatus
+                                    notice = "Updated to ${installed.version} (${installed.fileCount} rule-sets)"
+                                    onRulesUpdated()
+                                } catch (e: Exception) {
+                                    errorMsg = e.message ?: "Failed to update Iran rules"
+                                } finally {
+                                    updating = false
+                                    progress = null
+                                }
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvFocusHighlight(RoundedCornerShape(14.dp)),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CurrentAccent,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Update Rules to ${currentStatus.latestVersion}",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+            currentStatus != null && currentStatus.error == null && !checking -> {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CheckCircle,
+                        contentDescription = null,
+                        tint = ConnectedGreen,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "Iran IP, CDN & government/banking rules are up to date",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ConnectedGreen
+                    )
+                }
+            }
+            currentStatus?.error != null && !checking -> {
+                Text(
+                    text = "Check failed: ${currentStatus.error}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DisconnectedRed
+                )
+            }
+        }
+
+        notice?.let {
+            Text(text = it, style = MaterialTheme.typography.labelSmall, color = ConnectedGreen)
+        }
+        errorMsg?.let {
+            Text(text = it, style = MaterialTheme.typography.labelSmall, color = DisconnectedRed)
+        }
     }
 }
 

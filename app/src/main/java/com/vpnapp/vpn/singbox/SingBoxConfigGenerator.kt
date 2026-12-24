@@ -57,6 +57,7 @@ object SingBoxConfigGenerator {
         val preferIpv6 = dns.preferIpv6
         val dnsStrategy = if (preferIpv6) "prefer_ipv6" else "ipv4_only"
         val proxyDns = TunnelDns.server(TunnelDns.validateUrl(dns.url), "proxy-dns", "proxy")
+        val iranRulesDir = if (profile.bypassIranRoutes) IranRulesManager.ensureRulesDir(context) else null
 
         val serverAddress = profile.serverAddress.removeSurrounding("[", "]")
         val isIp = ipv4Literal.matches(serverAddress) || ':' in serverAddress
@@ -143,18 +144,25 @@ object SingBoxConfigGenerator {
                         put("server", "direct-dns")
                     })
                 }
-                // Iran domains need REAL IPs (for direct routing, not fakeip)
+                // Precision 3-layer Iran DNS routing:
+                // - Tier 1 (gov, bank, payment, bourse, insurance, .gov.ir, .shaparak.ir) -> direct-dns
+                // - Tier 2 (geosite-category-ir / .ir) -> evaluate via direct-dns (2s) and only respond
+                //   if resolved IP is a verified public Iranian/Iran-CDN IP (never private or injected).
+                //   Foreign-hosted or DNS-poisoned .ir domains fall through cleanly to proxy-dns/fakeip.
                 if (profile.bypassIranRoutes) {
-                    val fullIranDomains = IranIps.getDomains(context)
-                    put(JSONObject().apply {
-                        put("domain_suffix", JSONArray().apply { 
-                            put("ir")
-                            put(".ir") 
-                            fullIranDomains.forEach { put(it) }
+                    if (iranRulesDir != null) {
+                        val precisionDns = BypassRouting.precisionDnsRules(true)
+                        for (i in 0 until precisionDns.length()) {
+                            put(precisionDns.getJSONObject(i))
+                        }
+                        Log.i(TAG, "Precision Iran DNS enabled (${IranRulesManager.RULE_SETS.size} binary .srs rule-sets)")
+                    } else {
+                        put(JSONObject().apply {
+                            put("domain_suffix", JSONArray(BypassRouting.CRITICAL_DOMAIN_SUFFIXES))
+                            put("server", "direct-dns")
                         })
-                        put("server", "direct-dns")
-                    })
-                    Log.i(TAG, "Bypass Iran DNS enabled - ${fullIranDomains.size} Iranian domains + .ir use direct DNS")
+                        Log.w(TAG, "Iran .srs rules unavailable; using fallback critical Iran DNS suffix rules")
+                    }
                 }
                 // Use FakeIP for address answers only when enabled.
                 put(JSONObject().apply {
@@ -242,6 +250,9 @@ object SingBoxConfigGenerator {
             put("override_android_vpn", true)
             put("default_domain_resolver", "direct-dns")
             put("final", "proxy")
+            if (profile.bypassIranRoutes && iranRulesDir != null) {
+                put("rule_set", BypassRouting.precisionRuleSets(iranRulesDir))
+            }
             put("rules", JSONArray().apply {
                 if (!preferIpv6) put(JSONObject().put("ip_version", 6).put("action", "reject"))
                 // Route app-probe (GeoIP, Ping, and LAN/Hotspot proxy sharing) BEFORE sniff so
@@ -279,14 +290,8 @@ object SingBoxConfigGenerator {
                     put("protocol", "dns")
                     put("action", "hijack-dns")
                 })
-                // Resolve real DNS answers locally. FakeIP keeps domain resolution on the VPN server.
-                if (!fakeIp) put(JSONObject().apply {
-                    put("action", "resolve")
-                    put("strategy", dnsStrategy)
-                })
-                // Core sockets are protected by PlatformInterface.autoDetectInterfaceControl.
-                // Client traffic must not bypass just because its destination shares the VPN
-                // server's IP: an anti-sanction DNS relay can use that same address.
+                // FakeIP must never be re-resolved or mistaken for a local/reserved address.
+                put(JSONObject().put("ip_cidr", JSONArray().put("198.18.0.0/15")).put("outbound", "proxy"))
                 // Direct route for local DNS servers (prevents routing loops and ensures resolution)
                 put(JSONObject().apply {
                     put("ip_cidr", JSONArray().apply {
@@ -296,11 +301,29 @@ object SingBoxConfigGenerator {
                     })
                     put("outbound", "direct")
                 })
-                val bypassRules = BypassRouting.rules(
-                    profile.bypassIranRoutes, profile.bypassPrivateIps,
-                    if (profile.bypassIranRoutes) IranIps.getDomains(context) else emptyList(),
-                    if (profile.bypassIranRoutes) IranIps.getCidrs(context) else emptyList()
-                )
+                // Resolve real DNS answers locally. FakeIP keeps domain resolution on the VPN server
+                // except for Iran Tier 1 / verified Tier 2 queries which returned real Iran IPs above.
+                if (!fakeIp) put(JSONObject().apply {
+                    put("action", "resolve")
+                    put("strategy", dnsStrategy)
+                })
+                // Core sockets are protected by PlatformInterface.autoDetectInterfaceControl.
+                // Client traffic must not bypass just because its destination shares the VPN
+                // server's IP: an anti-sanction DNS relay can use that same address.
+                val bypassRules = if (!profile.bypassIranRoutes || iranRulesDir != null) {
+                    BypassRouting.precisionRouteRules(
+                        iran = profile.bypassIranRoutes,
+                        lan = profile.bypassPrivateIps,
+                        includeFakeIpRule = false
+                    )
+                } else {
+                    BypassRouting.rules(
+                        iran = true,
+                        lan = profile.bypassPrivateIps,
+                        domains = emptyList(),
+                        cidrs = IranIps.getCidrs(context)
+                    )
+                }
                 for (index in 0 until bypassRules.length()) {
                     put(bypassRules.getJSONObject(index))
                 }

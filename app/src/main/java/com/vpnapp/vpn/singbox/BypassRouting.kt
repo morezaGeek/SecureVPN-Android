@@ -2,9 +2,93 @@ package com.vpnapp.vpn.singbox
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 /** Shared by the config generator and route regression tests. Order matters. */
 object BypassRouting {
+
+    val CRITICAL_DOMAIN_SUFFIXES: List<String> = listOf(".gov.ir", ".shaparak.ir")
+
+    /** Local binary `.srs` rule-set definitions for sing-box 1.14 `route.rule_set`. */
+    fun precisionRuleSets(rulesDir: File): JSONArray = JSONArray().apply {
+        for (spec in IranRulesManager.RULE_SETS) {
+            put(JSONObject().apply {
+                put("tag", spec.tag)
+                put("type", "local")
+                put("format", "binary")
+                put("path", File(rulesDir, spec.fileName).absolutePath)
+            })
+        }
+    }
+
+    /**
+     * Precision 3-layer DNS rules for sing-box 1.14:
+     * - Tier 1: Critical domestic portals (gov, bank, payment, bourse, insurance, `.gov.ir`, `.shaparak.ir`)
+     *   always resolve via `direct-dns` (real Iran IP, never FakeIP).
+     * - Tier 2: Candidate Iran domains (`geosite-category-ir`, which includes `.ir`) use `evaluate`
+     *   via `direct-dns` (2s timeout) and only `respond` when the answer IP is a verified public
+     *   Iranian/Iran-CDN IP and NOT private or GFW-injected (`10.10.34.x`). Foreign-hosted or
+     *   poisoned `.ir` domains fall through cleanly to `proxy-dns` (or `fakeip`).
+     */
+    fun precisionDnsRules(iran: Boolean): JSONArray = JSONArray().apply {
+        if (!iran) return@apply
+        // Tier 1: Always-direct critical Iranian services
+        put(JSONObject().apply {
+            put("rule_set", JSONArray(IranRulesManager.CRITICAL_IRAN_DOMAIN_TAGS))
+            put("server", "direct-dns")
+        })
+        put(JSONObject().apply {
+            put("domain_suffix", JSONArray(CRITICAL_DOMAIN_SUFFIXES))
+            put("server", "direct-dns")
+        })
+        // Tier 2: Smart DNS evaluation for `.ir` & Iranian catalog domains
+        put(JSONObject().apply {
+            put("rule_set", JSONArray().put(IranRulesManager.IRAN_EVAL_DOMAIN_TAG))
+            put("action", "evaluate")
+            put("server", "direct-dns")
+            put("timeout", "2s")
+        })
+        put(JSONObject().apply {
+            put("type", "logical")
+            put("mode", "and")
+            put("rules", JSONArray().apply {
+                // Short-circuit immediately for non-Iran domains before response matching
+                put(JSONObject().put("rule_set", JSONArray().put(IranRulesManager.IRAN_EVAL_DOMAIN_TAG)))
+                put(JSONObject().put("match_response", true).put("ip_accept_any", true))
+                put(JSONObject().put("match_response", true).put("rule_set", JSONArray(IranRulesManager.IRAN_IP_RULE_TAGS)))
+                put(JSONObject().put("match_response", true).put("ip_is_private", true).put("invert", true))
+                put(JSONObject().put("match_response", true).put("rule_set", JSONArray().put(IranRulesManager.IRAN_INJECTED_IP_TAG)).put("invert", true))
+            })
+            put("action", "respond")
+        })
+    }
+
+    /**
+     * Precision route rules using binary `.srs` rule-sets.
+     * NEVER applies blanket `domain_suffix: [".ir"] -> direct` or `geosite-category-ir -> direct`,
+     * so foreign-hosted `.ir` domains stay routed through `proxy`.
+     */
+    fun precisionRouteRules(iran: Boolean, lan: Boolean, includeFakeIpRule: Boolean = true): JSONArray =
+        JSONArray().apply {
+            if (includeFakeIpRule) {
+                // FakeIP must never be mistaken for a local/reserved address.
+                put(JSONObject().put("ip_cidr", JSONArray().put("198.18.0.0/15")).put("outbound", "proxy"))
+            }
+            // A private destination always obeys the LAN switch, even on an Iranian domain.
+            put(JSONObject().put("ip_is_private", true).put("outbound", if (lan) "direct" else "proxy"))
+            if (iran) {
+                // Tier 1: Critical domestic portals (gov, bank, payment, bourse, insurance)
+                put(JSONObject().put("rule_set", JSONArray(IranRulesManager.CRITICAL_IRAN_DOMAIN_TAGS)).put("outbound", "direct"))
+                put(JSONObject().put("domain_suffix", JSONArray(CRITICAL_DOMAIN_SUFFIXES)).put("outbound", "direct"))
+                // Tier 3: IP-verified Iranian IPs and domestic CDNs (ArvanCloud, DerakCloud, ParsPack, IranServer)
+                put(JSONObject().put("rule_set", JSONArray(IranRulesManager.IRAN_IP_RULE_TAGS)).put("outbound", "direct"))
+            }
+        }
+
+    /**
+     * Fallback static rules used only when `.srs` rule-set assets are unavailable (e.g., pure JVM tests).
+     * Still avoids blanket `.ir` direct routing — only critical `.gov.ir`/`.shaparak.ir` + public Iran CIDRs.
+     */
     fun rules(iran: Boolean, lan: Boolean, domains: List<String>, cidrs: List<String>): JSONArray =
         JSONArray().apply {
             // FakeIP must never be mistaken for a local/reserved address.
@@ -12,7 +96,10 @@ object BypassRouting {
             // A private destination always obeys the LAN switch, even on an Iranian domain.
             put(JSONObject().put("ip_is_private", true).put("outbound", if (lan) "direct" else "proxy"))
             if (iran) {
-                put(JSONObject().put("domain_suffix", JSONArray(listOf("ir") + domains)).put("outbound", "direct"))
+                val safeDomains = (CRITICAL_DOMAIN_SUFFIXES + domains).distinct()
+                if (safeDomains.isNotEmpty()) {
+                    put(JSONObject().put("domain_suffix", JSONArray(safeDomains)).put("outbound", "direct"))
+                }
                 val publicCidrs = cidrs.filter(::isPublicIpv4Cidr)
                 if (publicCidrs.isNotEmpty()) {
                     put(JSONObject().put("ip_cidr", JSONArray(publicCidrs)).put("outbound", "direct"))

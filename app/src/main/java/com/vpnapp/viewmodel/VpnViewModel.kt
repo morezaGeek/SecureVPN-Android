@@ -126,6 +126,7 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
     private var originalIpJob: Job? = null
     private var geoInfoJob: Job? = null
     private var pingJob: Job? = null
+    private var livePingJob: Job? = null
     private var routingSettingsJob: Job? = null
     private var disconnectConfirmationJob: Job? = null
     private var smartConnectionJob: Job? = null
@@ -166,6 +167,7 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
                 fetchGeoInfo()
                 val profile = _connectionInfo.value.profile ?: _selectedProfile.value
                 checkPing(profile?.id ?: "", profile?.name ?: "System")
+                startLivePingLoop(initialDelayMs = LIVE_PING_INTERVAL_MS)
             }
         }
     }
@@ -369,6 +371,12 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
                 .putBoolean(TunnelPreferences.BYPASS_IRAN_KEY, enabled)
                 .apply()
         applyRoutingSettings()
+    }
+
+    fun reloadRoutingForUpdatedIranRules() {
+        if (_bypassIran.value && _connectionInfo.value.state == ConnectionState.CONNECTED) {
+            applyRoutingSettings()
+        }
     }
 
     fun setBypassPrivateIps(enabled: Boolean) {
@@ -787,6 +795,7 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
                 connectionGeneration++
                 geoInfoJob?.cancel()
                 pingJob?.cancel()
+                livePingJob?.cancel()
                 val pIp = privateIp ?: "Unknown"
                 val sIp = serverIp ?: profile.serverAddress
                 
@@ -817,6 +826,7 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
                 // Fetch geo info through VPN tunnel
                 fetchGeoInfo()
                 checkPing(profile.id, profile.name)
+                startLivePingLoop(initialDelayMs = LIVE_PING_INTERVAL_MS)
             }
             "DISCONNECTED" -> {
                 // Never use the device-wide VPN network here: it may belong to another app.
@@ -831,6 +841,7 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
                 connectionGeneration++
                 geoInfoJob?.cancel()
                 pingJob?.cancel()
+                livePingJob?.cancel()
                 statsJob?.cancel()
                 _connectionInfo.update { 
                     it.copy(
@@ -845,6 +856,7 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
                 connectionGeneration++
                 geoInfoJob?.cancel()
                 pingJob?.cancel()
+                livePingJob?.cancel()
                 statsJob?.cancel()
                 _connectionInfo.update { 
                     it.copy(
@@ -862,6 +874,7 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
                 connectionGeneration++
                 geoInfoJob?.cancel()
                 pingJob?.cancel()
+                livePingJob?.cancel()
                 _connectionInfo.update { it.copy(state = ConnectionState.DISCONNECTING) }
                 // A forced worker exit may not get a final broadcast; observe its PID from the start.
                 confirmWorkerExit(closedWorkerPid)
@@ -1169,6 +1182,75 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
         }
     }
 
+    /**
+     * Automatically refreshes live ping every 5 seconds while connected AND app is in foreground.
+     * Cancels immediately when app goes to background or screen turns off to avoid battery drain.
+     */
+    private fun startLivePingLoop(initialDelayMs: Long = LIVE_PING_INTERVAL_MS) {
+        livePingJob?.cancel()
+        if (!appInForeground || _connectionInfo.value.state != ConnectionState.CONNECTED) return
+        val generation = connectionGeneration
+        livePingJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(initialDelayMs)
+            while (appInForeground &&
+                generation == connectionGeneration &&
+                _connectionInfo.value.state == ConnectionState.CONNECTED
+            ) {
+                coroutineContext.ensureActive()
+                if (pingJob?.isActive != true && latencyBatchJob?.isActive != true) {
+                    val profileId = _connectionInfo.value.profile?.id ?: _selectedProfile.value?.id ?: ""
+                    val transport = awaitProbeTransport()
+                    if (transport != null &&
+                        generation == connectionGeneration &&
+                        _connectionInfo.value.state == ConnectionState.CONNECTED
+                    ) {
+                        var measured = Long.MAX_VALUE
+                        val endpoints = listOf(
+                            "https://www.google.com/generate_204",
+                            "https://cp.cloudflare.com/generate_204"
+                        )
+                        for (endpoint in endpoints) {
+                            coroutineContext.ensureActive()
+                            try {
+                                com.vpnapp.util.cancellableProbe { resources ->
+                                    transport.open(endpoint, resources).use { session ->
+                                        check(session.get(keepAlive = true).status in listOf(200, 204))
+                                        val start = android.os.SystemClock.elapsedRealtime()
+                                        val response = session.get(keepAlive = true)
+                                        check(response.status in listOf(200, 204))
+                                        measured = android.os.SystemClock.elapsedRealtime() - start
+                                    }
+                                }
+                                if (measured != Long.MAX_VALUE) break
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                // Try fallback endpoint silently
+                            }
+                        }
+                        if (appInForeground &&
+                            generation == connectionGeneration &&
+                            _connectionInfo.value.state == ConnectionState.CONNECTED &&
+                            probeIsCurrent(transport) &&
+                            pingJob?.isActive != true
+                        ) {
+                            val ping = if (measured == Long.MAX_VALUE) 0L else measured.coerceAtLeast(1L)
+                            _connectionInfo.update { it.copy(stats = it.stats.copy(ping = ping)) }
+                            if (profileId.isNotEmpty() && ping > 0) {
+                                setProfileLatency(profileId, ping.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+                            }
+                        }
+                    }
+                }
+                delay(LIVE_PING_INTERVAL_MS)
+            }
+        }
+    }
+
+    companion object {
+        private const val LIVE_PING_INTERVAL_MS = 5_000L
+    }
+
     
     private fun loadPersistentLogs() {
         viewModelScope.launch(Dispatchers.IO) {
@@ -1292,9 +1374,17 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
         if (appInForeground) return
         appInForeground = true
         refreshAllSubscriptions()
+        if (_connectionInfo.value.state == ConnectionState.CONNECTED) {
+            startLivePingLoop(initialDelayMs = 1_500L)
+        }
     }
 
-    fun onAppBackground() { appInForeground = false; trafficRates.reset() }
+    fun onAppBackground() {
+        appInForeground = false
+        livePingJob?.cancel()
+        livePingJob = null
+        trafficRates.reset()
+    }
 
     fun selectSubscription(id: String?) {
         val valid = id?.takeIf { selected -> _subscriptions.value.any { it.id == selected } }
@@ -1402,6 +1492,7 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
         connectivity.unregisterNetworkCallback(physicalNetworkCallback)
         connectivity.unregisterNetworkCallback(tunnelNetworkCallback)
         super.onCleared()
+        livePingJob?.cancel()
         statsJob?.cancel()
     }
 }

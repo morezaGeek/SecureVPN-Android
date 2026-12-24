@@ -1573,7 +1573,7 @@ private fun IpAddressDisplay(
                     }
                     Column(Modifier.widthIn(min = 68.dp).heightIn(min = 48.dp).appClickable(onClick = onPingClick),
                         verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Ping", style = MaterialTheme.typography.labelSmall, color = CurrentTextSecondary)
+                        Text("Live Ping", style = MaterialTheme.typography.labelSmall, color = CurrentTextSecondary)
                         Text(if (ping > 0) "${ping}ms" else if (ping == -1L) "Checking..." else "Fail",
                             style = MaterialTheme.typography.labelMedium,
                             color = if (ping in 1..200) ConnectedGreen else if (ping > 200) ConnectingAmber else DisconnectedRed)

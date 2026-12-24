@@ -555,6 +555,7 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
                 onTcpNoDelayChange = { viewModel.setTcpNoDelay(it) },
                 onBypassIranChange = { viewModel.setBypassIran(it) },
                 onBypassPrivateIpsChange = { viewModel.setBypassPrivateIps(it) },
+                onIranRulesUpdated = { viewModel.reloadRoutingForUpdatedIranRules() },
                 onNavigateToSplitTunnel = { navController.navigate("split_tunnel") },
                 onOpenPrivacyPolicy = {
                     runCatching {
