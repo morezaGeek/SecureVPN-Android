@@ -218,7 +218,9 @@ object SingBoxDelayTester {
             )
             coroutineContext.ensureActive()
 
-            val proxyOutbound = SingBoxConfigGenerator.buildOutbounds(resolvedProfile).getJSONObject(0)
+            val isWireGuard = resolvedProfile.protocol == VpnProtocol.WIREGUARD
+            val wgEndpoint = if (isWireGuard) SingBoxConfigGenerator.buildWireGuardEndpoint(resolvedProfile, preferIpv6 = false) else null
+            val proxyOutbound = if (!isWireGuard) SingBoxConfigGenerator.buildOutbounds(resolvedProfile).getJSONObject(0) else null
             // CommandServer enables cache-file internally even without an explicit enabled flag.
             // Sharing the default cache.db makes bbolt's exclusive file lock serialize all probes.
             val cacheDirectory = java.io.File(context.cacheDir, "latency-core/probe-cache").apply { mkdirs() }
@@ -251,8 +253,11 @@ object SingBoxDelayTester {
                         put("listen_port", testPort)
                     })
                 })
+                if (wgEndpoint != null) {
+                    put("endpoints", JSONArray().put(wgEndpoint))
+                }
                 put("outbounds", JSONArray().apply {
-                    put(proxyOutbound)
+                    if (proxyOutbound != null) put(proxyOutbound)
                     put(JSONObject().apply {
                         put("type", "direct")
                         put("tag", "direct")
@@ -260,6 +265,13 @@ object SingBoxDelayTester {
                 })
                 put("route", JSONObject().apply {
                     put("default_domain_resolver", "direct-dns")
+                    if (isWireGuard) {
+                        put("rules", JSONArray().put(JSONObject().apply {
+                            put("action", "resolve")
+                            put("server", "direct-dns")
+                            put("strategy", "ipv4_only")
+                        }))
+                    }
                     put("final", "proxy")
                 })
             }.toString()

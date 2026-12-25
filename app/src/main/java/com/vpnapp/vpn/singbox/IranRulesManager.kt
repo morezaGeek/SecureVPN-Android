@@ -67,7 +67,7 @@ object IranRulesManager {
     private const val MAX_SRS_BYTES = 10 * 1024 * 1024
     private const val CHECK_CACHE_TTL_MS = 6 * 3600_000L
 
-    val RULE_SETS: List<IranRuleSetSpec> = listOf(
+    val IRAN_RULE_SETS: List<IranRuleSetSpec> = listOf(
         // Iranian public IPs & domestic CDN ranges (Tier 3 IP-verified direct routing)
         IranRuleSetSpec("geoip-ir", "geoip-ir.srs"),
         IranRuleSetSpec("geoip-arvancloud", "geoip-arvancloud.srs"),
@@ -86,6 +86,20 @@ object IranRulesManager {
         IranRuleSetSpec("geosite-category-ir", "geosite-category-ir.srs")
     )
 
+    val ADS_RULE_SETS: List<IranRuleSetSpec> = listOf(
+        IranRuleSetSpec("geosite-ads-all", "geosite-category-ads-all.srs"),
+        IranRuleSetSpec("geosite-ads-ir", "geosite-category-ads-ir.srs"),
+        IranRuleSetSpec("geoip-ad", "geoip-ad.srs")
+    )
+
+    val MALWARE_RULE_SETS: List<IranRuleSetSpec> = listOf(
+        IranRuleSetSpec("geosite-cryptominers", "geosite-cryptominers.srs"),
+        IranRuleSetSpec("geoip-malware", "geoip-malware.srs"),
+        IranRuleSetSpec("geoip-phishing", "geoip-phishing.srs")
+    )
+
+    val RULE_SETS: List<IranRuleSetSpec> = IRAN_RULE_SETS + ADS_RULE_SETS + MALWARE_RULE_SETS
+
     val IRAN_IP_RULE_TAGS: List<String> = listOf(
         "geoip-ir",
         "geoip-arvancloud",
@@ -101,6 +115,11 @@ object IranRulesManager {
         "geosite-bourse-ir",
         "geosite-insurance-ir"
     )
+
+    val ADS_DOMAIN_RULE_TAGS: List<String> = listOf("geosite-ads-all", "geosite-ads-ir")
+    val ADS_IP_RULE_TAGS: List<String> = listOf("geoip-ad")
+    val MALWARE_DOMAIN_RULE_TAGS: List<String> = listOf("geosite-cryptominers")
+    val MALWARE_IP_RULE_TAGS: List<String> = listOf("geoip-malware", "geoip-phishing")
 
     const val IRAN_EVAL_DOMAIN_TAG = "geosite-category-ir"
     const val IRAN_INJECTED_IP_TAG = "geoip-ir-injected"
@@ -159,8 +178,8 @@ object IranRulesManager {
         if (version.isEmpty()) null
         else IranRulesManifest(
             version = version,
-            commit = obj.optString("commit").trim(),
-            updatedAt = obj.optString("updated_at").trim(),
+            commit = obj.optString("commit").trim().ifEmpty { obj.optString("commitSha").trim() },
+            updatedAt = obj.optString("updated_at").trim().ifEmpty { obj.optString("updatedAt").trim() },
             source = obj.optString("source").trim().ifEmpty { RULES_REPO }
         )
     } catch (_: Exception) {

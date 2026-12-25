@@ -246,6 +246,9 @@ fun ProfileCardCompact(
         VpnProtocol.TROJAN -> Icons.Default.Lock to MaterialTheme.colorScheme.error
         VpnProtocol.SHADOWSOCKS -> Icons.Default.Info to MaterialTheme.colorScheme.primary
         VpnProtocol.HYSTERIA2 -> Icons.Default.Share to MaterialTheme.colorScheme.secondary
+        VpnProtocol.TUIC -> Icons.Default.Bolt to MaterialTheme.colorScheme.secondary
+        VpnProtocol.ANYTLS -> Icons.Default.Security to MaterialTheme.colorScheme.tertiary
+        VpnProtocol.WIREGUARD -> Icons.Default.VpnKey to MaterialTheme.colorScheme.primary
     }
 
     

@@ -7,6 +7,8 @@ internal object TunnelPreferences {
     // Start a new opt-in at 1.1.11. The old bypass_iran preference defaulted to on.
     // Both the UI and Always-on use the new key so a later opt-in persists.
     const val BYPASS_IRAN_KEY = "bypass_iran_enabled"
+    const val BLOCK_ADS_KEY = "block_ads_enabled"
+    const val BLOCK_MALWARE_KEY = "block_malware_enabled"
     const val OTHER_MTU_KEY = "mtu_size"
     const val V2RAY_MTU_KEY = "v2ray_mtu_size"
     val mtuRange = 1200..1500
@@ -21,6 +23,7 @@ internal object TunnelPreferences {
 internal val VpnProtocol.usesV2RaySettings: Boolean
     get() = when (this) {
         VpnProtocol.VLESS, VpnProtocol.VMESS, VpnProtocol.TROJAN,
-        VpnProtocol.SHADOWSOCKS, VpnProtocol.HYSTERIA2 -> true
+        VpnProtocol.SHADOWSOCKS, VpnProtocol.HYSTERIA2,
+        VpnProtocol.TUIC, VpnProtocol.ANYTLS, VpnProtocol.WIREGUARD -> true
         VpnProtocol.OPENCONNECT, VpnProtocol.SSTP -> false
     }

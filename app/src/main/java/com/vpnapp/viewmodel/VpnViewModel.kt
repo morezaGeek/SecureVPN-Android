@@ -101,6 +101,12 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
     private val _bypassPrivateIps = MutableStateFlow(true)
     val bypassPrivateIps: StateFlow<Boolean> = _bypassPrivateIps.asStateFlow()
 
+    private val _blockAds = MutableStateFlow(false)
+    val blockAds: StateFlow<Boolean> = _blockAds.asStateFlow()
+
+    private val _blockMalware = MutableStateFlow(false)
+    val blockMalware: StateFlow<Boolean> = _blockMalware.asStateFlow()
+
     private val _forceXhttpStreamUp = MutableStateFlow(application.getSharedPreferences("vpn_app_prefs", 0)
         .getBoolean(XHttpModePolicy.PREFERENCE_KEY, true))
     val forceXhttpStreamUp: StateFlow<Boolean> = _forceXhttpStreamUp.asStateFlow()
@@ -189,7 +195,9 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
     }
 
     private fun usesCoreProbe(): Boolean = _connectionInfo.value.profile?.protocol in listOf(
-        VpnProtocol.VLESS, VpnProtocol.VMESS, VpnProtocol.TROJAN, VpnProtocol.SHADOWSOCKS, VpnProtocol.HYSTERIA2)
+        VpnProtocol.VLESS, VpnProtocol.VMESS, VpnProtocol.TROJAN,
+        VpnProtocol.SHADOWSOCKS, VpnProtocol.HYSTERIA2,
+        VpnProtocol.TUIC, VpnProtocol.ANYTLS, VpnProtocol.WIREGUARD)
 
     private inner class ProbeTransport(val core: ProbeEndpoint?, val network: Network?) {
         fun open(endpoint: String, resources: com.vpnapp.util.ProbeResources): ProbeHttp {
@@ -258,6 +266,8 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
         val prefs = getApplication<Application>().getSharedPreferences("vpn_app_prefs", android.content.Context.MODE_PRIVATE)
         _bypassIran.value = prefs.getBoolean(TunnelPreferences.BYPASS_IRAN_KEY, false)
         _bypassPrivateIps.value = prefs.getBoolean("bypass_private_ips", true)
+        _blockAds.value = prefs.getBoolean(TunnelPreferences.BLOCK_ADS_KEY, false)
+        _blockMalware.value = prefs.getBoolean(TunnelPreferences.BLOCK_MALWARE_KEY, false)
         val savedExcludedApps = prefs.getStringSet("excluded_apps", emptySet())?.toList() ?: emptyList()
         _excludedApps.value = savedExcludedApps
         Log.d("VpnViewModel", "Loaded ${savedExcludedApps.size} excluded apps from preferences")
@@ -374,9 +384,28 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
     }
 
     fun reloadRoutingForUpdatedIranRules() {
-        if (_bypassIran.value && _connectionInfo.value.state == ConnectionState.CONNECTED) {
+        if ((_bypassIran.value || _blockAds.value || _blockMalware.value) &&
+            _connectionInfo.value.state == ConnectionState.CONNECTED) {
             applyRoutingSettings()
         }
+    }
+
+    fun setBlockAds(enabled: Boolean) {
+        _blockAds.value = enabled
+        getApplication<Application>().getSharedPreferences("vpn_app_prefs", android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(TunnelPreferences.BLOCK_ADS_KEY, enabled)
+            .apply()
+        applyRoutingSettings()
+    }
+
+    fun setBlockMalware(enabled: Boolean) {
+        _blockMalware.value = enabled
+        getApplication<Application>().getSharedPreferences("vpn_app_prefs", android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(TunnelPreferences.BLOCK_MALWARE_KEY, enabled)
+            .apply()
+        applyRoutingSettings()
     }
 
     fun setBypassPrivateIps(enabled: Boolean) {
@@ -399,6 +428,8 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
                     tunnelDnsSettings().writeTo(this)
                     putExtra("bypass_iran", _bypassIran.value)
                     putExtra("bypass_private_ips", _bypassPrivateIps.value)
+                    putExtra("block_ads", _blockAds.value)
+                    putExtra("block_malware", _blockMalware.value)
                 })
             }
         }

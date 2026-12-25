@@ -94,16 +94,35 @@ class BypassRoutingTest {
         assertTrue(subRules.getJSONObject(4).getBoolean("invert"))
     }
 
-    @Test fun precisionRuleSetsEmitsAll12LocalBinaryEntries() {
+    @Test fun precisionRuleSetsSelectivelyLoadsOnlyEnabledCategories() {
         val dir = File("fake_rules_dir")
-        val sets = BypassRouting.precisionRuleSets(dir)
-        assertEquals(12, sets.length())
-        for (i in 0 until sets.length()) {
-            val item = sets.getJSONObject(i)
+        val iranOnly = BypassRouting.precisionRuleSets(dir, includeIran = true, includeAds = false, includeMalware = false)
+        assertEquals(12, iranOnly.length())
+
+        val all18 = BypassRouting.precisionRuleSets(dir, includeIran = true, includeAds = true, includeMalware = true)
+        assertEquals(18, all18.length())
+        for (i in 0 until all18.length()) {
+            val item = all18.getJSONObject(i)
             assertEquals("local", item.getString("type"))
             assertEquals("binary", item.getString("format"))
             assertTrue(item.getString("path").endsWith(".srs"))
         }
+
+        val adsOnly = BypassRouting.precisionRuleSets(dir, includeIran = false, includeAds = true, includeMalware = false)
+        assertEquals(3, adsOnly.length())
+    }
+
+    @Test fun adBlockAndMalwareEmitRejectActionInDnsAndRoute() {
+        val dns = BypassRouting.precisionDnsRules(iran = false, blockAds = true, blockMalware = true)
+        assertEquals(2, dns.length())
+        assertEquals("reject", dns.getJSONObject(0).getString("action"))
+        assertEquals("reject", dns.getJSONObject(1).getString("action"))
+
+        val route = BypassRouting.precisionRouteRules(iran = false, lan = true, includeFakeIpRule = false, blockAds = true, blockMalware = true)
+        assertEquals("reject", route.getJSONObject(0).getString("action"))
+        assertEquals("reject", route.getJSONObject(1).getString("action"))
+        assertTrue(route.toString().contains("geosite-ads-all"))
+        assertTrue(route.toString().contains("geoip-malware"))
     }
 
     @Test fun filtersPrivateOverlapsAndMalformedCidrs() {

@@ -695,11 +695,15 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
                     ?: VpnCoreEngine.readMode(prefs)
                 val bypassIran = intent.getBooleanExtra("bypass_iran", prefs.getBoolean(TunnelPreferences.BYPASS_IRAN_KEY, false))
                 val bypassPrivateIps = intent.getBooleanExtra("bypass_private_ips", prefs.getBoolean("bypass_private_ips", true))
+                val blockAds = intent.getBooleanExtra("block_ads", prefs.getBoolean(TunnelPreferences.BLOCK_ADS_KEY, false))
+                val blockMalware = intent.getBooleanExtra("block_malware", prefs.getBoolean(TunnelPreferences.BLOCK_MALWARE_KEY, false))
                 val usesV2RaySettings = currentProtocol.usesV2RaySettings
                 val savedMtu = TunnelPreferences.mtu(prefs, usesV2RaySettings)
                 val mtu = intent.getIntExtra(EXTRA_MTU, savedMtu).takeIf { it in TunnelPreferences.mtuRange } ?: savedMtu
                 currentBypassIran = bypassIran
                 currentBypassPrivateIps = bypassPrivateIps
+                currentBlockAds = blockAds
+                currentBlockMalware = blockMalware
 
                 // Extract V2Ray params if applicable
                 if (usesV2RaySettings) {
@@ -739,9 +743,26 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
                         hysteriaObfsMaxPacketSize = intent.getIntExtra("hysteria_obfs_max", 1200),
                         hysteriaObfs = intent.getStringExtra("hysteria_obfs") ?: "none",
                         hysteriaObfsPassword = intent.getStringExtra("hysteria_obfs_password") ?: "",
+                        hysteriaMport = intent.getStringExtra("hysteria_mport") ?: "",
+                        hysteriaPinSha256 = intent.getStringExtra("hysteria_pin_sha256") ?: "",
+                        tuicCongestionControl = intent.getStringExtra("tuic_congestion") ?: "bbr",
+                        tuicUdpRelayMode = intent.getStringExtra("tuic_udp_relay_mode") ?: "native",
+                        tuicZeroRttHandshake = intent.getBooleanExtra("tuic_zero_rtt", false),
+                        tuicHeartbeat = intent.getStringExtra("tuic_heartbeat") ?: "",
+                        anytlsIdleCheckInterval = intent.getStringExtra("anytls_idle_check") ?: "",
+                        anytlsIdleTimeout = intent.getStringExtra("anytls_idle_timeout") ?: "",
+                        anytlsMinIdleSession = intent.getIntExtra("anytls_min_idle", 0),
+                        wgPrivateKey = intent.getStringExtra("wg_private_key") ?: "",
+                        wgPublicKey = intent.getStringExtra("wg_public_key") ?: "",
+                        wgPresharedKey = intent.getStringExtra("wg_preshared_key") ?: "",
+                        wgAddress = intent.getStringExtra("wg_address") ?: "",
+                        wgReserved = intent.getStringExtra("wg_reserved") ?: "",
+                        wgKeepalive = intent.getIntExtra("wg_keepalive", 0),
                         mtu = mtu,
                         bypassIranRoutes = bypassIran,
-                        bypassPrivateIps = bypassPrivateIps
+                        bypassPrivateIps = bypassPrivateIps,
+                        blockAds = blockAds,
+                        blockMalware = blockMalware
                     )
                     Log.d(TAG, "V2Ray profile: Proto=$currentProtocol, BypassIran=$bypassIran, BypassPrivateIps=$bypassPrivateIps")
                 }
@@ -819,8 +840,15 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
                         val prefs = getSharedPreferences("vpn_app_prefs", Context.MODE_PRIVATE)
                         currentBypassIran = intent.getBooleanExtra("bypass_iran", currentBypassIran)
                         currentBypassPrivateIps = intent.getBooleanExtra("bypass_private_ips", currentBypassPrivateIps)
+                        currentBlockAds = intent.getBooleanExtra("block_ads", currentBlockAds)
+                        currentBlockMalware = intent.getBooleanExtra("block_malware", currentBlockMalware)
                         val profile = v2rayProfile ?: return@synchronized
-                        val updated = profile.copy(bypassIranRoutes = currentBypassIran, bypassPrivateIps = currentBypassPrivateIps)
+                        val updated = profile.copy(
+                            bypassIranRoutes = currentBypassIran,
+                            bypassPrivateIps = currentBypassPrivateIps,
+                            blockAds = currentBlockAds,
+                            blockMalware = currentBlockMalware
+                        )
                         v2rayProfile = updated
                         try {
                             if (singBoxEngine?.isRunning() == true) {
@@ -1030,7 +1058,9 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
                 when (currentProtocol) {
                     VpnProtocol.SSTP -> connectSstp(serverIp, serverPort, username, password, skipCertVerify, bufferSize, tcpNoDelay)
                     VpnProtocol.OPENCONNECT -> connectOpenConnect(serverIp, serverPort, username, password, skipCertVerify, bufferSize, tcpNoDelay, disableDtls, mtu, useNative, openConnectGroup, openConnectGroupLabel)
-                    VpnProtocol.VLESS, VpnProtocol.VMESS, VpnProtocol.TROJAN, VpnProtocol.SHADOWSOCKS, VpnProtocol.HYSTERIA2 -> {
+                    VpnProtocol.VLESS, VpnProtocol.VMESS, VpnProtocol.TROJAN,
+                    VpnProtocol.SHADOWSOCKS, VpnProtocol.HYSTERIA2,
+                    VpnProtocol.TUIC, VpnProtocol.ANYTLS, VpnProtocol.WIREGUARD -> {
                         if (v2rayProfile != null) {
                             connectV2Ray(v2rayProfile!!)
                         } else {
@@ -1162,6 +1192,8 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
     private var currentExcludedApps: List<String> = emptyList()
     private var currentBypassIran: Boolean = false
     private var currentBypassPrivateIps: Boolean = true
+    private var currentBlockAds: Boolean = false
+    private var currentBlockMalware: Boolean = false
     
     private suspend fun establishVpnInterface(privateIp: String, serverAddr: String, dnsServers: List<String>, mtu: Int = 1400) {
         // Broadcast that we are establishing interface
@@ -1337,7 +1369,8 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
                     username=username, password=password, skipCertificateVerification=skipCertVerify,
                     openConnectGroup=openConnectGroup, openConnectGroupLabel=openConnectGroupLabel,
                     disableDtls=disableDtls, mtu=mtu, bypassIranRoutes=currentBypassIran,
-                    bypassPrivateIps=currentBypassPrivateIps)
+                    bypassPrivateIps=currentBypassPrivateIps, blockAds=currentBlockAds,
+                    blockMalware=currentBlockMalware)
                 v2rayProfile=profile
                 connectV2Ray(profile)
 

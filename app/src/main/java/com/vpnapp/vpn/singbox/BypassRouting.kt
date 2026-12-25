@@ -9,9 +9,19 @@ object BypassRouting {
 
     val CRITICAL_DOMAIN_SUFFIXES: List<String> = listOf(".gov.ir", ".shaparak.ir")
 
-    /** Local binary `.srs` rule-set definitions for sing-box 1.14 `route.rule_set`. */
-    fun precisionRuleSets(rulesDir: File): JSONArray = JSONArray().apply {
-        for (spec in IranRulesManager.RULE_SETS) {
+    /** Local binary `.srs` rule-set definitions for sing-box 1.14 `route.rule_set`, selectively loaded by enabled features. */
+    fun precisionRuleSets(
+        rulesDir: File,
+        includeIran: Boolean = true,
+        includeAds: Boolean = false,
+        includeMalware: Boolean = false
+    ): JSONArray = JSONArray().apply {
+        val selected = buildList {
+            if (includeIran) addAll(IranRulesManager.IRAN_RULE_SETS)
+            if (includeAds) addAll(IranRulesManager.ADS_RULE_SETS)
+            if (includeMalware) addAll(IranRulesManager.MALWARE_RULE_SETS)
+        }
+        for (spec in selected) {
             put(JSONObject().apply {
                 put("tag", spec.tag)
                 put("type", "local")
@@ -22,7 +32,8 @@ object BypassRouting {
     }
 
     /**
-     * Precision 3-layer DNS rules for sing-box 1.14:
+     * Precision DNS rules for sing-box 1.14:
+     * - AdBlock / Malware: `action: "reject"` BEFORE Iran & proxy DNS rules.
      * - Tier 1: Critical domestic portals (gov, bank, payment, bourse, insurance, `.gov.ir`, `.shaparak.ir`)
      *   always resolve via `direct-dns` (real Iran IP, never FakeIP).
      * - Tier 2: Candidate Iran domains (`geosite-category-ir`, which includes `.ir`) use `evaluate`
@@ -30,7 +41,23 @@ object BypassRouting {
      *   Iranian/Iran-CDN IP and NOT private or GFW-injected (`10.10.34.x`). Foreign-hosted or
      *   poisoned `.ir` domains fall through cleanly to `proxy-dns` (or `fakeip`).
      */
-    fun precisionDnsRules(iran: Boolean): JSONArray = JSONArray().apply {
+    fun precisionDnsRules(
+        iran: Boolean,
+        blockAds: Boolean = false,
+        blockMalware: Boolean = false
+    ): JSONArray = JSONArray().apply {
+        if (blockAds) {
+            put(JSONObject().apply {
+                put("rule_set", JSONArray(IranRulesManager.ADS_DOMAIN_RULE_TAGS))
+                put("action", "reject")
+            })
+        }
+        if (blockMalware) {
+            put(JSONObject().apply {
+                put("rule_set", JSONArray(IranRulesManager.MALWARE_DOMAIN_RULE_TAGS))
+                put("action", "reject")
+            })
+        }
         if (!iran) return@apply
         // Tier 1: Always-direct critical Iranian services
         put(JSONObject().apply {
@@ -68,8 +95,26 @@ object BypassRouting {
      * NEVER applies blanket `domain_suffix: [".ir"] -> direct` or `geosite-category-ir -> direct`,
      * so foreign-hosted `.ir` domains stay routed through `proxy`.
      */
-    fun precisionRouteRules(iran: Boolean, lan: Boolean, includeFakeIpRule: Boolean = true): JSONArray =
+    fun precisionRouteRules(
+        iran: Boolean,
+        lan: Boolean,
+        includeFakeIpRule: Boolean = true,
+        blockAds: Boolean = false,
+        blockMalware: Boolean = false
+    ): JSONArray =
         JSONArray().apply {
+            if (blockAds) {
+                put(JSONObject().apply {
+                    put("rule_set", JSONArray(IranRulesManager.ADS_DOMAIN_RULE_TAGS + IranRulesManager.ADS_IP_RULE_TAGS))
+                    put("action", "reject")
+                })
+            }
+            if (blockMalware) {
+                put(JSONObject().apply {
+                    put("rule_set", JSONArray(IranRulesManager.MALWARE_DOMAIN_RULE_TAGS + IranRulesManager.MALWARE_IP_RULE_TAGS))
+                    put("action", "reject")
+                })
+            }
             if (includeFakeIpRule) {
                 // FakeIP must never be mistaken for a local/reserved address.
                 put(JSONObject().put("ip_cidr", JSONArray().put("198.18.0.0/15")).put("outbound", "proxy"))

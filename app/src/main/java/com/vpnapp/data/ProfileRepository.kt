@@ -194,6 +194,21 @@ class ProfileRepository(context: Context) {
             put("hysteriaObfsPassword", profile.hysteriaObfsPassword)
             put("hysteriaObfsMinPacketSize", profile.hysteriaObfsMinPacketSize)
             put("hysteriaObfsMaxPacketSize", profile.hysteriaObfsMaxPacketSize)
+            put("hysteriaMport", profile.hysteriaMport)
+            put("hysteriaPinSha256", profile.hysteriaPinSha256)
+            put("tuicCongestionControl", profile.tuicCongestionControl)
+            put("tuicUdpRelayMode", profile.tuicUdpRelayMode)
+            put("tuicZeroRttHandshake", profile.tuicZeroRttHandshake)
+            put("tuicHeartbeat", profile.tuicHeartbeat)
+            put("anytlsIdleCheckInterval", profile.anytlsIdleCheckInterval)
+            put("anytlsIdleTimeout", profile.anytlsIdleTimeout)
+            put("anytlsMinIdleSession", profile.anytlsMinIdleSession)
+            put("wgPrivateKey", profile.wgPrivateKey)
+            put("wgPublicKey", profile.wgPublicKey)
+            put("wgPresharedKey", profile.wgPresharedKey)
+            put("wgAddress", profile.wgAddress)
+            put("wgReserved", profile.wgReserved)
+            put("wgKeepalive", profile.wgKeepalive)
         }
     }
     
@@ -253,6 +268,21 @@ class ProfileRepository(context: Context) {
             hysteriaObfsPassword = json.optString("hysteriaObfsPassword", ""),
             hysteriaObfsMinPacketSize = json.optInt("hysteriaObfsMinPacketSize", 512),
             hysteriaObfsMaxPacketSize = json.optInt("hysteriaObfsMaxPacketSize", 1200),
+            hysteriaMport = json.optString("hysteriaMport", ""),
+            hysteriaPinSha256 = json.optString("hysteriaPinSha256", ""),
+            tuicCongestionControl = json.optString("tuicCongestionControl", "bbr").ifBlank { "bbr" },
+            tuicUdpRelayMode = json.optString("tuicUdpRelayMode", "native").ifBlank { "native" },
+            tuicZeroRttHandshake = json.optBoolean("tuicZeroRttHandshake", false),
+            tuicHeartbeat = json.optString("tuicHeartbeat", ""),
+            anytlsIdleCheckInterval = json.optString("anytlsIdleCheckInterval", ""),
+            anytlsIdleTimeout = json.optString("anytlsIdleTimeout", ""),
+            anytlsMinIdleSession = json.optInt("anytlsMinIdleSession", 0),
+            wgPrivateKey = json.optString("wgPrivateKey", ""),
+            wgPublicKey = json.optString("wgPublicKey", ""),
+            wgPresharedKey = json.optString("wgPresharedKey", ""),
+            wgAddress = json.optString("wgAddress", ""),
+            wgReserved = json.optString("wgReserved", ""),
+            wgKeepalive = json.optInt("wgKeepalive", 0),
             subscriptionId = json.optString("subscriptionId", "").ifEmpty { null }
         )
     }

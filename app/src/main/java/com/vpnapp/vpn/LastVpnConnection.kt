@@ -29,6 +29,8 @@ object LastVpnConnection {
         LanShareSettings.read(context).writeTo(intent)
         intent.putExtra("bypass_iran",prefs.getBoolean(TunnelPreferences.BYPASS_IRAN_KEY,false))
             .putExtra("bypass_private_ips",prefs.getBoolean("bypass_private_ips",true))
+            .putExtra("block_ads",prefs.getBoolean(TunnelPreferences.BLOCK_ADS_KEY,false))
+            .putExtra("block_malware",prefs.getBoolean(TunnelPreferences.BLOCK_MALWARE_KEY,false))
             .putExtra(VpnConnectionService.EXTRA_MTU,TunnelPreferences.mtu(prefs, profile.protocol.usesV2RaySettings))
             .putExtra(VpnConnectionService.EXTRA_BUFFER_SIZE,prefs.getInt("buffer_size",2*1024*1024))
             .putExtra(VpnConnectionService.EXTRA_TCP_NODELAY,prefs.getBoolean("tcp_no_delay",true))

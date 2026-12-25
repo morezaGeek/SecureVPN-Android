@@ -10,7 +10,10 @@ enum class VpnProtocol(val displayName: String, val description: String) {
     VMESS("VMess", "V2Ray VMess Protocol"),
     TROJAN("Trojan", "Trojan Protocol"),
     SHADOWSOCKS("Shadowsocks", "Shadowsocks Protocol"),
-    HYSTERIA2("Hysteria2", "Hysteria v2 Protocol")
+    HYSTERIA2("Hysteria2", "Hysteria v2 QUIC Protocol"),
+    TUIC("TUIC v5", "Low-latency QUIC v5 proxy"),
+    ANYTLS("AnyTLS", "Anti-DPI TLS padding proxy"),
+    WIREGUARD("WireGuard", "Modern high-speed VPN / WARP")
 }
 
 // Connection state
@@ -81,6 +84,27 @@ data class VpnProfile(
     val hysteriaObfsPassword: String = "",
     val hysteriaObfsMinPacketSize: Int = 512,
     val hysteriaObfsMaxPacketSize: Int = 1200,
+    val hysteriaMport: String = "",
+    val hysteriaPinSha256: String = "",
+
+    // TUIC v5 Specific Configuration (UUID in v2rayUuid, password in password)
+    val tuicCongestionControl: String = "bbr",
+    val tuicUdpRelayMode: String = "native",
+    val tuicZeroRttHandshake: Boolean = false,
+    val tuicHeartbeat: String = "",
+
+    // AnyTLS Specific Configuration (password in password)
+    val anytlsIdleCheckInterval: String = "",
+    val anytlsIdleTimeout: String = "",
+    val anytlsMinIdleSession: Int = 0,
+
+    // WireGuard / Cloudflare WARP Specific Configuration
+    val wgPrivateKey: String = "",
+    val wgPublicKey: String = "",
+    val wgPresharedKey: String = "",
+    val wgAddress: String = "",
+    val wgReserved: String = "",
+    val wgKeepalive: Int = 0,
     
     // Latency (TCP ping result in ms, null = not measured)
     val latency: Int? = null,
@@ -90,6 +114,10 @@ data class VpnProfile(
     
     // Bypass Private IPs (keep local network traffic on physical interface)
     val bypassPrivateIps: Boolean = true,
+
+    // Content filtering (applied at DNS & routing layers via sing-box action: reject)
+    val blockAds: Boolean = false,
+    val blockMalware: Boolean = false,
     
     // Subscription reference
     val subscriptionId: String? = null,

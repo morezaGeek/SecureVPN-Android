@@ -156,6 +156,29 @@ class XrayConfigGeneratorTest {
         assertFalse("Xray v26.12+ uses flat Trojan settings", trojanSettings.has("servers"))
         assertEquals("1.2.3.6", trojanSettings.getString("address"))
         assertEquals("secret", trojanSettings.getString("password"))
+
+        val wg = VpnProfile(
+            name = "WARP",
+            serverAddress = "162.159.192.1",
+            port = 2408,
+            protocol = VpnProtocol.WIREGUARD,
+            mtu = 1280,
+            wgPrivateKey = "gA8Q2sL9zT4nV7bC1xE6rM0wK5jH3pF8yD2uN4vB9mQ=",
+            wgPublicKey = "bF3kM9pW2xL7vN4qT8rH1cJ5yD6sA0eG3uZ8wB2nK4Y=",
+            wgAddress = "172.16.0.2/32,2606:4700:110::2/128",
+            wgReserved = "12,34,56",
+            wgKeepalive = 25
+        )
+        assertEquals(ActiveCoreEngine.SINGBOX, VpnCoreEngine.resolve(wg, VpnCoreMode.AUTO))
+        assertEquals(ActiveCoreEngine.XRAY, VpnCoreEngine.resolve(wg, VpnCoreMode.XRAY))
+        val wgOut = JSONObject(XrayConfigGenerator.generate(wg, socksPort = 19004))
+            .getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("wireguard", wgOut.getString("protocol"))
+        val wgSettings = wgOut.getJSONObject("settings")
+        assertTrue(wgSettings.getBoolean("noKernelTun"))
+        assertEquals(1280, wgSettings.getInt("mtu"))
+        assertEquals(3, wgSettings.getJSONArray("reserved").length())
+        assertEquals("162.159.192.1:2408", wgSettings.getJSONArray("peers").getJSONObject(0).getString("endpoint"))
     }
 
     @Test

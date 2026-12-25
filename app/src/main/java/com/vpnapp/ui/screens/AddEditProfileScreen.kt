@@ -82,6 +82,21 @@ fun AddEditProfileScreen(
     var v2rayEch by remember { mutableStateOf(existingProfile?.v2rayEch ?: "") }
     var v2rayShortId by remember { mutableStateOf(existingProfile?.v2rayShortId ?: "") }
     var v2rayXhttpExtra by remember { mutableStateOf(existingProfile?.v2rayXhttpExtra ?: "") }
+    var hysteriaMport by remember { mutableStateOf(existingProfile?.hysteriaMport ?: "") }
+    var hysteriaPinSha256 by remember { mutableStateOf(existingProfile?.hysteriaPinSha256 ?: "") }
+    var tuicCongestionControl by remember { mutableStateOf(existingProfile?.tuicCongestionControl ?: "bbr") }
+    var tuicUdpRelayMode by remember { mutableStateOf(existingProfile?.tuicUdpRelayMode ?: "native") }
+    var tuicZeroRttHandshake by remember { mutableStateOf(existingProfile?.tuicZeroRttHandshake ?: false) }
+    var tuicHeartbeat by remember { mutableStateOf(existingProfile?.tuicHeartbeat ?: "") }
+    var anytlsIdleCheckInterval by remember { mutableStateOf(existingProfile?.anytlsIdleCheckInterval ?: "") }
+    var anytlsIdleTimeout by remember { mutableStateOf(existingProfile?.anytlsIdleTimeout ?: "") }
+    var anytlsMinIdleSession by remember { mutableStateOf(existingProfile?.anytlsMinIdleSession ?: 0) }
+    var wgPrivateKey by remember { mutableStateOf(existingProfile?.wgPrivateKey ?: "") }
+    var wgPublicKey by remember { mutableStateOf(existingProfile?.wgPublicKey ?: "") }
+    var wgPresharedKey by remember { mutableStateOf(existingProfile?.wgPresharedKey ?: "") }
+    var wgAddress by remember { mutableStateOf(existingProfile?.wgAddress ?: "10.0.0.2/32") }
+    var wgReserved by remember { mutableStateOf(existingProfile?.wgReserved ?: "") }
+    var wgKeepalive by remember { mutableStateOf(existingProfile?.wgKeepalive?.takeIf { it > 0 }?.toString() ?: "") }
     var v2rayImportText by remember { mutableStateOf("") }
     
     val clipboardManager = LocalClipboardManager.current
@@ -193,7 +208,22 @@ fun AddEditProfileScreen(
                             v2rayPbk = v2rayPbk,
                             v2rayEch = v2rayEch,
                             v2rayShortId = v2rayShortId,
-                            v2rayXhttpExtra = v2rayXhttpExtra
+                            v2rayXhttpExtra = v2rayXhttpExtra,
+                            hysteriaMport = hysteriaMport,
+                            hysteriaPinSha256 = hysteriaPinSha256,
+                            tuicCongestionControl = tuicCongestionControl,
+                            tuicUdpRelayMode = tuicUdpRelayMode,
+                            tuicZeroRttHandshake = tuicZeroRttHandshake,
+                            tuicHeartbeat = tuicHeartbeat,
+                            anytlsIdleCheckInterval = anytlsIdleCheckInterval,
+                            anytlsIdleTimeout = anytlsIdleTimeout,
+                            anytlsMinIdleSession = anytlsMinIdleSession,
+                            wgPrivateKey = wgPrivateKey,
+                            wgPublicKey = wgPublicKey,
+                            wgPresharedKey = wgPresharedKey,
+                            wgAddress = wgAddress,
+                            wgReserved = wgReserved,
+                            wgKeepalive = wgKeepalive.toIntOrNull() ?: 0
                         )
                         onSave(profile)
                     },
@@ -250,7 +280,7 @@ fun AddEditProfileScreen(
                         }
                         
                         Text(
-                            text = "Paste a V2ray link (VLESS, VMess, Trojan, Shadowsocks) from your clipboard",
+                            text = "Paste a VPN link (VLESS, VMess, Trojan, SS, Hysteria2, TUIC, AnyTLS, WireGuard) or WireGuard .conf from your clipboard",
                             style = MaterialTheme.typography.bodySmall,
                             color = CurrentTextSecondary,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center
@@ -259,12 +289,13 @@ fun AddEditProfileScreen(
                         Button(
                             onClick = {
                                 clipboardManager.getText()?.text?.let { text ->
-                                    val parsed = V2RayLinkParser.parseLink(text)
+                                    val parsed = V2RayLinkParser.parseLink(text) ?: V2RayLinkParser.parseWireGuardConf(text)
                                     if (parsed != null) {
                                         name = parsed.name
                                         serverAddress = parsed.serverAddress
                                         port = parsed.port.toString()
                                         protocol = parsed.protocol
+                                        mtu = parsed.mtu.toString()
                                         v2rayUuid = parsed.v2rayUuid
                                         v2raySecurity = parsed.v2raySecurity
                                         vlessEncryption = parsed.vlessEncryption
@@ -281,11 +312,26 @@ fun AddEditProfileScreen(
                                         v2rayShortId = parsed.v2rayShortId
                                         v2rayEch = parsed.v2rayEch
                                         v2rayXhttpExtra = parsed.v2rayXhttpExtra
+                                        hysteriaMport = parsed.hysteriaMport
+                                        hysteriaPinSha256 = parsed.hysteriaPinSha256
+                                        tuicCongestionControl = parsed.tuicCongestionControl
+                                        tuicUdpRelayMode = parsed.tuicUdpRelayMode
+                                        tuicZeroRttHandshake = parsed.tuicZeroRttHandshake
+                                        tuicHeartbeat = parsed.tuicHeartbeat
+                                        anytlsIdleCheckInterval = parsed.anytlsIdleCheckInterval
+                                        anytlsIdleTimeout = parsed.anytlsIdleTimeout
+                                        anytlsMinIdleSession = parsed.anytlsMinIdleSession
+                                        wgPrivateKey = parsed.wgPrivateKey
+                                        wgPublicKey = parsed.wgPublicKey
+                                        wgPresharedKey = parsed.wgPresharedKey
+                                        wgAddress = parsed.wgAddress
+                                        wgReserved = parsed.wgReserved
+                                        wgKeepalive = parsed.wgKeepalive.takeIf { it > 0 }?.toString() ?: ""
                                         username = parsed.username
                                         password = parsed.password
                                         Toast.makeText(uiContext, "✅ Config imported successfully!", Toast.LENGTH_SHORT).show()
                                     } else if (text.isNotEmpty()) {
-                                        Toast.makeText(uiContext, "❌ Invalid V2ray link format", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(uiContext, "❌ Invalid VPN link or config format", Toast.LENGTH_SHORT).show()
                                     }
                                 } ?: run {
                                     Toast.makeText(uiContext, "📋 Clipboard is empty", Toast.LENGTH_SHORT).show()
@@ -379,6 +425,9 @@ fun AddEditProfileScreen(
                             VpnProtocol.TROJAN -> Icons.Default.Shield to Color(0xFF4CAF50) // Green
                             VpnProtocol.SHADOWSOCKS -> Icons.Default.Send to Color(0xFF2196F3) // Blue
                             VpnProtocol.HYSTERIA2 -> Icons.Default.Bolt to Color(0xFF9C27B0) // Purple
+                            VpnProtocol.TUIC -> Icons.Default.Speed to Color(0xFF00BCD4) // Cyan
+                            VpnProtocol.ANYTLS -> Icons.Default.Security to Color(0xFF009688) // Teal
+                            VpnProtocol.WIREGUARD -> Icons.Default.VpnKey to Color(0xFFE91E63) // Pink
                         }
                         
                         Row(
@@ -816,6 +865,138 @@ fun AddEditProfileScreen(
                 colors = textFieldColors(),
                 singleLine = true
             )
+
+            if (protocol == VpnProtocol.WIREGUARD) {
+                SectionTitle("WireGuard / WARP")
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = CurrentCard)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = wgPrivateKey,
+                            onValueChange = { wgPrivateKey = it.trim() },
+                            label = { Text("Private Key *") },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = textFieldColors(),
+                            singleLine = true
+                        )
+                        OutlinedTextField(
+                            value = wgPublicKey,
+                            onValueChange = { wgPublicKey = it.trim() },
+                            label = { Text("Peer Public Key *") },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = textFieldColors(),
+                            singleLine = true
+                        )
+                        OutlinedTextField(
+                            value = wgPresharedKey,
+                            onValueChange = { wgPresharedKey = it.trim() },
+                            label = { Text("Pre-Shared Key (Optional)") },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = textFieldColors(),
+                            singleLine = true
+                        )
+                        OutlinedTextField(
+                            value = wgAddress,
+                            onValueChange = { wgAddress = it },
+                            label = { Text("Local Address (CIDR)") },
+                            placeholder = { Text("172.16.0.2/32, 2606:4700::2/128") },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = textFieldColors(),
+                            singleLine = true
+                        )
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = wgReserved,
+                                onValueChange = { wgReserved = it },
+                                label = { Text("Reserved (WARP)") },
+                                placeholder = { Text("12,34,56") },
+                                modifier = Modifier.weight(1f),
+                                colors = textFieldColors(),
+                                singleLine = true
+                            )
+                            OutlinedTextField(
+                                value = wgKeepalive,
+                                onValueChange = { wgKeepalive = it.filter(Char::isDigit) },
+                                label = { Text("Keepalive (s)") },
+                                placeholder = { Text("25") },
+                                modifier = Modifier.weight(1f),
+                                colors = textFieldColors(),
+                                singleLine = true
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (protocol == VpnProtocol.HYSTERIA2 || protocol == VpnProtocol.TUIC || protocol == VpnProtocol.ANYTLS) {
+                SectionTitle("${protocol.displayName} Settings")
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = CurrentCard)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (protocol == VpnProtocol.TUIC) {
+                            OutlinedTextField(
+                                value = v2rayUuid,
+                                onValueChange = { v2rayUuid = it.trim() },
+                                label = { Text("UUID *") },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = textFieldColors(),
+                                singleLine = true
+                            )
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = tuicCongestionControl,
+                                    onValueChange = { tuicCongestionControl = it.trim() },
+                                    label = { Text("Congestion") },
+                                    placeholder = { Text("bbr") },
+                                    modifier = Modifier.weight(1f),
+                                    colors = textFieldColors(),
+                                    singleLine = true
+                                )
+                                OutlinedTextField(
+                                    value = tuicUdpRelayMode,
+                                    onValueChange = { tuicUdpRelayMode = it.trim() },
+                                    label = { Text("UDP Relay") },
+                                    placeholder = { Text("native") },
+                                    modifier = Modifier.weight(1f),
+                                    colors = textFieldColors(),
+                                    singleLine = true
+                                )
+                            }
+                        }
+                        if (protocol == VpnProtocol.HYSTERIA2) {
+                            OutlinedTextField(
+                                value = hysteriaMport,
+                                onValueChange = { hysteriaMport = it.trim() },
+                                label = { Text("Port Hopping (mport)") },
+                                placeholder = { Text("e.g. 2000-3000") },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = textFieldColors(),
+                                singleLine = true
+                            )
+                        }
+                        OutlinedTextField(
+                            value = v2raySni,
+                            onValueChange = { v2raySni = it.trim() },
+                            label = { Text("SNI (Server Name)") },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = textFieldColors(),
+                            singleLine = true
+                        )
+                    }
+                }
+            }
 
             if (protocol == VpnProtocol.OPENCONNECT) {
                 OutlinedTextField(

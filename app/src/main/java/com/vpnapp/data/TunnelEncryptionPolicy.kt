@@ -34,8 +34,14 @@ object TunnelEncryptionPolicy {
                 "This Shadowsocks profile has no encryption method. Import or edit an encrypted profile to connect."
         }
 
-        // OpenConnect and SSTP use TLS; Trojan and Hysteria2 always create TLS
+        VpnProtocol.WIREGUARD -> {
+            if (profile.wgPrivateKey.isNotBlank() && profile.wgPublicKey.isNotBlank()) null else
+                "This WireGuard profile is missing its private key or peer public key."
+        }
+
+        // OpenConnect and SSTP use TLS; Trojan, Hysteria2, TUIC, and AnyTLS always create TLS
         // configuration in Sing-box.
-        VpnProtocol.OPENCONNECT, VpnProtocol.SSTP, VpnProtocol.TROJAN, VpnProtocol.HYSTERIA2 -> null
+        VpnProtocol.OPENCONNECT, VpnProtocol.SSTP, VpnProtocol.TROJAN,
+        VpnProtocol.HYSTERIA2, VpnProtocol.TUIC, VpnProtocol.ANYTLS -> null
     }
 }

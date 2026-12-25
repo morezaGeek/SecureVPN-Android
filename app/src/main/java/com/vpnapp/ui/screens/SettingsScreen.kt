@@ -60,6 +60,8 @@ fun SettingsScreen(
     onCoreEngineModeChange: (VpnCoreMode) -> Unit = {},
     bypassIran: Boolean,
     bypassPrivateIps: Boolean,
+    blockAds: Boolean = false,
+    blockMalware: Boolean = false,
     forceXhttpStreamUp: Boolean,
     onForceXhttpStreamUpChange: (Boolean) -> Unit,
     excludedApps: List<String>,
@@ -67,6 +69,8 @@ fun SettingsScreen(
     onTcpNoDelayChange: (Boolean) -> Unit,
     onBypassIranChange: (Boolean) -> Unit,
     onBypassPrivateIpsChange: (Boolean) -> Unit,
+    onBlockAdsChange: (Boolean) -> Unit = {},
+    onBlockMalwareChange: (Boolean) -> Unit = {},
     onIranRulesUpdated: () -> Unit = {},
     onNavigateToSplitTunnel: () -> Unit,
     onOpenPrivacyPolicy: () -> Unit = {},
@@ -165,6 +169,26 @@ fun SettingsScreen(
                     icon = Icons.Default.Public,
                     checked = bypassIran,
                     onCheckedChange = onBypassIranChange
+                )
+
+                Divider(color = CurrentSurfaceVariant)
+
+                SettingsToggle(
+                    title = "Block Ads & Trackers",
+                    subtitle = if (blockAds) "Blocking global & Iranian ad domains and ad-server IPs" else "Reject ad & tracker domains at DNS and routing layers",
+                    icon = Icons.Default.Block,
+                    checked = blockAds,
+                    onCheckedChange = onBlockAdsChange
+                )
+
+                Divider(color = CurrentSurfaceVariant)
+
+                SettingsToggle(
+                    title = "Block Malware & Phishing",
+                    subtitle = if (blockMalware) "Blocking known phishing, malware & cryptominer domains/IPs" else "Protect against malware, phishing & cryptominers",
+                    icon = Icons.Default.GppGood,
+                    checked = blockMalware,
+                    onCheckedChange = onBlockMalwareChange
                 )
 
                 Divider(color = CurrentSurfaceVariant)
@@ -295,7 +319,7 @@ fun SettingsScreen(
                 val dnsEditState = rememberTvTextFieldEditState()
                 val dnsKeyboard = LocalSoftwareKeyboardController.current
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("V2Ray, Hysteria2 and native OpenConnect use this DoH resolver through the tunnel. Saving turns FakeIP off.",
+                    Text("V2Ray, Hysteria2, TUIC, AnyTLS, WireGuard and native OpenConnect use this DoH resolver through the tunnel. Saving turns FakeIP off.",
                         style = MaterialTheme.typography.bodySmall, color = CurrentTextSecondary)
                     OutlinedTextField(
                         value = dnsDraft,
@@ -899,7 +923,7 @@ private fun IranRoutingRulesInlineCard(onRulesUpdated: () -> Unit) {
                 }
                 Column {
                     Text(
-                        text = "Iran Routing Rules",
+                        text = "Routing & Security Rules",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = CurrentTextPrimary

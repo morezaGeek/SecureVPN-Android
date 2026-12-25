@@ -7,7 +7,7 @@ import com.vpnapp.data.VpnProtocol
 
 enum class VpnCoreMode(val key: String, val label: String, val description: String) {
     AUTO("auto", "Auto (Recommended)", "Xray-core for XHTTP, sing-box for all others"),
-    SINGBOX("singbox", "sing-box", "sing-box for all V2Ray & Hysteria2 profiles"),
+    SINGBOX("singbox", "sing-box", "sing-box for V2Ray, Hysteria2, TUIC v5, AnyTLS & WireGuard"),
     XRAY("xray", "Xray-core + sing-box TUN", "Xray-core transport bridged through sing-box TUN");
 
     companion object {
@@ -31,7 +31,8 @@ object VpnCoreEngine {
         VpnProtocol.VLESS,
         VpnProtocol.VMESS,
         VpnProtocol.TROJAN,
-        VpnProtocol.SHADOWSOCKS
+        VpnProtocol.SHADOWSOCKS,
+        VpnProtocol.WIREGUARD
     )
 
     fun resolve(profile: VpnProfile, mode: VpnCoreMode): ActiveCoreEngine {

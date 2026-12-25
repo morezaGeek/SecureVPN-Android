@@ -147,6 +147,40 @@ object XrayConfigGenerator {
                 })
             }
 
+            VpnProtocol.WIREGUARD -> {
+                val host = profile.serverAddress.let { if (':' in it && !it.startsWith("[")) "[$it]" else it }
+                val addresses = JSONArray().apply {
+                    val items = profile.wgAddress.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                        .ifEmpty { listOf("10.0.0.2/32") }
+                    for (item in items) {
+                        put(when {
+                            '/' in item -> item
+                            ':' in item -> "$item/128"
+                            else -> "$item/32"
+                        })
+                    }
+                }
+                val peer = JSONObject().apply {
+                    put("endpoint", "$host:${profile.port}")
+                    put("publicKey", profile.wgPublicKey.trim())
+                    profile.wgPresharedKey.trim().takeIf { it.isNotEmpty() }?.let { put("preSharedKey", it) }
+                    put("allowedIPs", JSONArray().put("0.0.0.0/0").put("::/0"))
+                    if (profile.wgKeepalive in 1..65535) put("keepAlive", profile.wgKeepalive)
+                }
+                outbound.put("protocol", "wireguard")
+                outbound.put("settings", JSONObject().apply {
+                    put("secretKey", profile.wgPrivateKey.trim())
+                    put("address", addresses)
+                    put("peers", JSONArray().put(peer))
+                    put("mtu", profile.mtu.takeIf { it in 1280..1500 } ?: 1408)
+                    put("noKernelTun", true)
+                    val reservedNums = profile.wgReserved.split(",").mapNotNull { it.trim().toIntOrNull() }
+                    if (reservedNums.size == 3 && reservedNums.all { it in 0..255 }) {
+                        put("reserved", JSONArray(reservedNums))
+                    }
+                })
+            }
+
             else -> throw IllegalArgumentException("Unsupported Xray protocol: ${profile.protocol}")
         }
         return outbound

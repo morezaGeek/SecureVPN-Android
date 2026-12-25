@@ -40,20 +40,21 @@ class IranRulesManagerTest {
         assertEquals("2026-12-24T09:15:00Z", parsed.third)
     }
 
-    @Test fun bundledAssetsContainAll12ValidSrsFilesAndManifest() {
+    @Test fun bundledAssetsContainAll18ValidSrsFilesAndManifest() {
         val candidates = listOf(
             File("src/main/assets/rules"),
             File("app/src/main/assets/rules")
         )
         val rulesDir = candidates.firstOrNull { it.isDirectory }
         assertNotNull("Expected bundled assets/rules directory", rulesDir)
-        assertTrue("All 12 bundled .srs files must exist and have valid SRS headers", IranRulesManager.isCompleteRulesDir(rulesDir!!))
+        assertEquals(18, IranRulesManager.RULE_SETS.size)
+        assertTrue("All 18 bundled .srs files must exist and have valid SRS headers", IranRulesManager.isCompleteRulesDir(rulesDir!!))
 
         val manifestFile = File(rulesDir, "manifest.json")
         assertTrue(manifestFile.isFile)
         val manifest = IranRulesManager.parseManifest(manifestFile.readText())
         assertNotNull(manifest)
-        assertTrue(IranRulesManager.versionKey(manifest!!.version) >= 202612230000L)
+        assertTrue(IranRulesManager.versionKey(manifest!!.version) >= 202612250000L)
         assertEquals(IranRulesManager.RULES_REPO, manifest.source)
     }
 }

@@ -12,8 +12,17 @@ sealed interface LinkImport {
 /** Share connection parameters, never local IDs, timestamps or session statistics. */
 object ShareLinkCodec {
     fun parseImport(text: String): LinkImport? {
+        val raw = text.trim()
+        if (raw.isEmpty() || raw.length > 32_768) return null
+        // Allow multi-line WireGuard .conf pastes directly into Clipboard/Manual import
+        V2RayLinkParser.parseWireGuardConf(raw)?.let { wg ->
+            if (wg.serverAddress.isNotBlank() && wg.port in 1..65535 &&
+                wg.wgPrivateKey.isNotBlank() && wg.wgPublicKey.isNotBlank()) {
+                return LinkImport.Profile(wg)
+            }
+        }
         val value = LinkImportInput.normalize(text)
-        if (value.isEmpty() || value.length > 32_768 || value.any { it.isWhitespace() }) return null
+        if (value.isEmpty() || value.any { it.isWhitespace() }) return null
         val uri = Uri.parse(value)
         if (uri.scheme in listOf("https", "http")) {
             return if (!uri.host.isNullOrBlank() && uri.userInfo == null &&
@@ -22,8 +31,9 @@ object ShareLinkCodec {
         val profile = if (uri.scheme in listOf("openconnect", "sstp")) parsePasswordProfile(uri)
             else V2RayLinkParser.parseLink(value)
         return profile?.takeIf { p -> p.serverAddress.isNotBlank() && p.port in 1..65535 && when (p.protocol) {
-            VpnProtocol.VLESS, VpnProtocol.VMESS -> p.v2rayUuid.isNotBlank()
-            VpnProtocol.TROJAN, VpnProtocol.SHADOWSOCKS, VpnProtocol.HYSTERIA2 -> p.password.isNotBlank()
+            VpnProtocol.VLESS, VpnProtocol.VMESS, VpnProtocol.TUIC -> p.v2rayUuid.isNotBlank()
+            VpnProtocol.TROJAN, VpnProtocol.SHADOWSOCKS, VpnProtocol.HYSTERIA2, VpnProtocol.ANYTLS -> p.password.isNotBlank()
+            VpnProtocol.WIREGUARD -> p.wgPrivateKey.isNotBlank() && p.wgPublicKey.isNotBlank()
             else -> p.username.isNotBlank() && p.password.isNotBlank()
         } }?.let(LinkImport::Profile)
     }
@@ -86,12 +96,52 @@ object ShareLinkCodec {
             VpnProtocol.SHADOWSOCKS -> link("ss", Base64.encodeToString(
                 "${profile.username}:${profile.password}".toByteArray(Charsets.UTF_8),
                 Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING), emptyMap())
-            VpnProtocol.HYSTERIA2 -> link("hysteria2", Uri.encode(profile.password), mapOf(
-                "sni" to profile.v2raySni, "alpn" to profile.v2rayAlpn, "fp" to profile.v2rayFp,
+            VpnProtocol.HYSTERIA2 -> link("hysteria2", Uri.encode(profile.password), linkedMapOf(
+                "sni" to profile.v2raySni, "ech" to profile.v2rayEch, "alpn" to profile.v2rayAlpn, "fp" to profile.v2rayFp,
+                "mport" to profile.hysteriaMport, "pinSHA256" to profile.hysteriaPinSha256,
                 "obfs" to profile.hysteriaObfs, "obfs-password" to profile.hysteriaObfsPassword,
                 "minPacketSize" to if (profile.hysteriaObfs == "gecko") profile.hysteriaObfsMinPacketSize.toString() else "",
                 "maxPacketSize" to if (profile.hysteriaObfs == "gecko") profile.hysteriaObfsMaxPacketSize.toString() else "",
                 "insecure" to if (profile.skipCertificateVerification) "1" else "0"))
+            VpnProtocol.TUIC -> link(
+                "tuic",
+                if (profile.password.isNotEmpty()) "${Uri.encode(profile.v2rayUuid)}:${Uri.encode(profile.password)}"
+                else Uri.encode(profile.v2rayUuid),
+                linkedMapOf(
+                    "congestion_control" to profile.tuicCongestionControl.ifBlank { "bbr" },
+                    "udp_relay_mode" to profile.tuicUdpRelayMode.ifBlank { "native" },
+                    "alpn" to profile.v2rayAlpn.ifBlank { "h3" },
+                    "sni" to profile.v2raySni,
+                    "allow_insecure" to if (profile.skipCertificateVerification) "1" else "",
+                    "zero_rtt_handshake" to if (profile.tuicZeroRttHandshake) "1" else "",
+                    "heartbeat" to profile.tuicHeartbeat
+                )
+            )
+            VpnProtocol.ANYTLS -> link(
+                "anytls",
+                Uri.encode(profile.password.ifEmpty { profile.v2rayUuid }),
+                linkedMapOf(
+                    "sni" to profile.v2raySni,
+                    "fp" to profile.v2rayFp,
+                    "alpn" to profile.v2rayAlpn,
+                    "insecure" to if (profile.skipCertificateVerification) "1" else "",
+                    "idle_session_check_interval" to profile.anytlsIdleCheckInterval,
+                    "idle_session_timeout" to profile.anytlsIdleTimeout,
+                    "min_idle_session" to if (profile.anytlsMinIdleSession > 0) profile.anytlsMinIdleSession.toString() else ""
+                )
+            )
+            VpnProtocol.WIREGUARD -> link(
+                "wireguard",
+                Uri.encode(profile.wgPrivateKey),
+                linkedMapOf(
+                    "publickey" to profile.wgPublicKey,
+                    "presharedkey" to profile.wgPresharedKey,
+                    "address" to profile.wgAddress.ifBlank { "10.0.0.2/32" },
+                    "mtu" to profile.mtu.toString(),
+                    "reserved" to profile.wgReserved,
+                    "keepalive" to if (profile.wgKeepalive > 0) profile.wgKeepalive.toString() else ""
+                )
+            )
             VpnProtocol.OPENCONNECT, VpnProtocol.SSTP -> link(profile.protocol.name.lowercase(),
                 "${Uri.encode(profile.username)}:${Uri.encode(profile.password)}", mapOf(
                     "insecure" to if (profile.skipCertificateVerification) "1" else "0",

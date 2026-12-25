@@ -201,8 +201,11 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
     var sharePayload by remember { mutableStateOf<LinkSharePayload?>(null) }
     var showCameraPermissionHelp by remember { mutableStateOf(false) }
     fun previewImport(text: String) {
-        if (ShareLinkCodec.parseImport(text) != null) pendingImport = com.vpnapp.data.LinkImportInput.normalize(text)
-        else Toast.makeText(context, "QR or clipboard does not contain a supported VPN link or subscription URL", Toast.LENGTH_LONG).show()
+        if (ShareLinkCodec.parseImport(text) != null) {
+            pendingImport = if (com.vpnapp.data.V2RayLinkParser.parseWireGuardConf(text) != null) text.trim()
+                else com.vpnapp.data.LinkImportInput.normalize(text)
+        }
+        else Toast.makeText(context, "QR or clipboard does not contain a supported VPN link, WireGuard .conf, or subscription URL", Toast.LENGTH_LONG).show()
     }
     val scanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
         result.contents?.let { previewImport(it) }
@@ -276,6 +279,9 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
             putExtra("bypass_iran", viewModel.bypassIran.value)
             // Pass bypass Private IPs setting
             putExtra("bypass_private_ips", viewModel.bypassPrivateIps.value)
+            // Pass content filtering settings
+            putExtra("block_ads", viewModel.blockAds.value)
+            putExtra("block_malware", viewModel.blockMalware.value)
             // Pass selected VPN core engine mode (Auto / sing-box / Xray-core)
             putExtra(VpnConnectionService.EXTRA_CORE_ENGINE, viewModel.coreEngineMode.value.key)
         }
@@ -526,6 +532,8 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
             val excludedApps by viewModel.excludedApps.collectAsStateWithLifecycle()
             val bypassIran by viewModel.bypassIran.collectAsStateWithLifecycle()
             val bypassPrivateIps by viewModel.bypassPrivateIps.collectAsStateWithLifecycle()
+            val blockAds by viewModel.blockAds.collectAsStateWithLifecycle()
+            val blockMalware by viewModel.blockMalware.collectAsStateWithLifecycle()
             val forceXhttpStreamUp by viewModel.forceXhttpStreamUp.collectAsStateWithLifecycle()
             val coreEngineMode by viewModel.coreEngineMode.collectAsStateWithLifecycle()
             
@@ -548,6 +556,8 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
                 onPreferIpv6Change = viewModel::setPreferIpv6,
                 bypassIran = bypassIran,
                 bypassPrivateIps = bypassPrivateIps,
+                blockAds = blockAds,
+                blockMalware = blockMalware,
                 forceXhttpStreamUp = forceXhttpStreamUp,
                 onForceXhttpStreamUpChange = viewModel::setForceXhttpStreamUp,
                 excludedApps = excludedApps,
@@ -555,6 +565,8 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
                 onTcpNoDelayChange = { viewModel.setTcpNoDelay(it) },
                 onBypassIranChange = { viewModel.setBypassIran(it) },
                 onBypassPrivateIpsChange = { viewModel.setBypassPrivateIps(it) },
+                onBlockAdsChange = { viewModel.setBlockAds(it) },
+                onBlockMalwareChange = { viewModel.setBlockMalware(it) },
                 onIranRulesUpdated = { viewModel.reloadRoutingForUpdatedIranRules() },
                 onNavigateToSplitTunnel = { navController.navigate("split_tunnel") },
                 onOpenPrivacyPolicy = {
@@ -1206,15 +1218,16 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "Enter or paste a vless://, vmess://, trojan://, ss://, hysteria2:// link or https:// subscription URL.",
+                        "Enter or paste a vless://, vmess://, trojan://, ss://, hy2://, tuic://, anytls://, wireguard:// link, WireGuard .conf, or https:// subscription URL.",
                         style = MaterialTheme.typography.bodySmall,
                         color = com.vpnapp.ui.theme.CurrentTextSecondary
                     )
                     OutlinedTextField(
                         value = manualLinkInput,
-                        onValueChange = { manualLinkInput = it.replace("\n", "").replace("\r", "") },
-                        placeholder = { Text("vless://... or https://...") },
-                        singleLine = true,
+                        onValueChange = { manualLinkInput = it },
+                        placeholder = { Text("vless://, hy2://, tuic://, wg:// or https://...") },
+                        singleLine = false,
+                        maxLines = 5,
                         readOnly = linkEditState.readOnly,
                         interactionSource = linkEditState.interactionSource,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
@@ -1257,7 +1270,8 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
                             if (clipText.isNullOrBlank()) {
                                 Toast.makeText(context, "Clipboard is empty", Toast.LENGTH_SHORT).show()
                             } else {
-                                manualLinkInput = clipText.replace("\n", "").replace("\r", "")
+                                manualLinkInput = if (com.vpnapp.data.V2RayLinkParser.parseWireGuardConf(clipText) != null) clipText
+                                    else clipText.replace("\n", "").replace("\r", "")
                                 keyboardController?.hide()
                                 focusContinuePending = true
                             }
