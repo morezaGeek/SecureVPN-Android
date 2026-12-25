@@ -62,6 +62,8 @@ fun AddEditProfileScreen(
     var disableDtls by remember { mutableStateOf(existingProfile?.disableDtls ?: false) }
     var mtu by remember { mutableStateOf(existingProfile?.mtu?.toString() ?: "1400") }
     var useNative by remember { mutableStateOf(existingProfile?.useNative ?: true) }
+    var ikev2AuthType by remember { mutableStateOf(existingProfile?.ikev2AuthType ?: "eap") }
+    var ikev2RemoteId by remember { mutableStateOf(existingProfile?.ikev2RemoteId ?: "") }
 
     // V2Ray State
     var v2rayUuid by remember { mutableStateOf(existingProfile?.v2rayUuid ?: "") }
@@ -188,6 +190,8 @@ fun AddEditProfileScreen(
                             disableDtls = disableDtls,
                             mtu = mtu.toIntOrNull() ?: 1400,
                             useNative = useNative,
+                            ikev2AuthType = ikev2AuthType,
+                            ikev2RemoteId = ikev2RemoteId.trim(),
 
                             countryCode = countryCode,
                             // V2Ray fields
@@ -327,6 +331,8 @@ fun AddEditProfileScreen(
                                         wgAddress = parsed.wgAddress
                                         wgReserved = parsed.wgReserved
                                         wgKeepalive = parsed.wgKeepalive.takeIf { it > 0 }?.toString() ?: ""
+                                        ikev2AuthType = parsed.ikev2AuthType
+                                        ikev2RemoteId = parsed.ikev2RemoteId
                                         username = parsed.username
                                         password = parsed.password
                                         Toast.makeText(uiContext, "✅ Config imported successfully!", Toast.LENGTH_SHORT).show()
@@ -419,6 +425,7 @@ fun AddEditProfileScreen(
                     VpnProtocol.entries.forEach { proto ->
                         val (icon, color) = when (proto) {
                             VpnProtocol.OPENCONNECT -> Icons.Default.VpnLock to OpenConnectColor
+                            VpnProtocol.IKEV2 -> Icons.Default.VpnKey to Color(0xFF00ACC1)
                             VpnProtocol.SSTP -> Icons.Default.Security to SstpColor
                             VpnProtocol.VLESS -> Icons.Default.Bolt to Color(0xFFFF9800) // Orange
                             VpnProtocol.VMESS -> Icons.Default.Bolt to Color(0xFFFF9800)
@@ -865,6 +872,52 @@ fun AddEditProfileScreen(
                 colors = textFieldColors(),
                 singleLine = true
             )
+
+            if (protocol == VpnProtocol.IKEV2) {
+                SectionTitle("IKEv2 / IPsec Settings (Android 11+)")
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = CurrentCard)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "Uses Android's built-in VpnManager IKEv2/IPsec engine. Supports EAP-MSCHAPv2 (Username & Password) or Pre-Shared Key (PSK in Password field).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CurrentTextSecondary
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = ikev2AuthType != "psk",
+                                onClick = { ikev2AuthType = "eap" },
+                                label = { Text("EAP-MSCHAPv2") },
+                                modifier = Modifier.weight(1f)
+                            )
+                            FilterChip(
+                                selected = ikev2AuthType == "psk",
+                                onClick = { ikev2AuthType = "psk" },
+                                label = { Text("Pre-Shared Key") },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        OutlinedTextField(
+                            value = ikev2RemoteId,
+                            onValueChange = { ikev2RemoteId = it.trim() },
+                            label = { Text("Remote Identity (Optional)") },
+                            placeholder = { Text(serverAddress.ifEmpty { "vpn.example.com" }) },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = textFieldColors(),
+                            singleLine = true
+                        )
+                    }
+                }
+            }
 
             if (protocol == VpnProtocol.WIREGUARD) {
                 SectionTitle("WireGuard / WARP")

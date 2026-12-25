@@ -63,7 +63,9 @@ class XrayEngine(
     fun start(
         profile: VpnProfile,
         resolvedServerAddress: String? = null,
-        includeHttpInbound: Boolean = false
+        includeHttpInbound: Boolean = false,
+        chainEntryProfile: VpnProfile? = null,
+        resolvedChainAddress: String? = null
     ): Int {
         stop()
         val bin = binaryFile(context)
@@ -75,7 +77,9 @@ class XrayEngine(
             profile = profile,
             socksPort = localSocksPort,
             httpPort = localHttpPort,
-            resolvedServerAddress = resolvedServerAddress
+            resolvedServerAddress = resolvedServerAddress,
+            chainEntryProfile = chainEntryProfile,
+            resolvedChainAddress = resolvedChainAddress
         )
 
         val cfg = File(context.cacheDir, "xray-${UUID.randomUUID()}.json")

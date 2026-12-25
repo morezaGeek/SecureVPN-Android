@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">SecureVPN</string>
+    <string name="qs_tile_label">SecureVPN</string>
+    <string name="settings_title">تنظیمات</string>
+    <string name="logs_title">گزارش‌های اتصال</string>
+    <string name="status_connected">متصل</string>
+    <string name="status_disconnected">قطع</string>
+</resources>

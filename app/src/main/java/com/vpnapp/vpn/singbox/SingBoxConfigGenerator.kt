@@ -49,7 +49,9 @@ object SingBoxConfigGenerator {
         context: Context,
         probe: ProbeEndpoint? = null,
         runtimeDns: TunnelDnsSettings? = null,
-        upstreamSocksPort: Int? = null
+        upstreamSocksPort: Int? = null,
+        failoverCandidates: List<VpnProfile> = emptyList(),
+        chainEntryProfile: VpnProfile? = null
     ): String {
         val config = JSONObject()
         val dns = runtimeDns ?: TunnelDnsSettings.fromPreferences(context.getSharedPreferences("vpn_app_prefs", 0))
@@ -145,6 +147,11 @@ object SingBoxConfigGenerator {
                         put("server", "direct-dns")
                     })
                 }
+                // Phase 4: Custom user bypass domains always resolve directly
+                val customDns = BypassRouting.customDnsRules(profile.customBypassDomains)
+                for (i in 0 until customDns.length()) {
+                    put(customDns.getJSONObject(i))
+                }
                 // AdBlock / Malware DNS rejection + Precision 3-layer Iran DNS routing:
                 if (profile.bypassIranRoutes || profile.blockAds || profile.blockMalware) {
                     if (iranRulesDir != null) {
@@ -207,7 +214,25 @@ object SingBoxConfigGenerator {
             })
         })
 
-        // Outbounds - use resolvedProfile with pre-resolved IP address (or Xray local SOCKS5 bridge)
+        // Outbounds - use resolvedProfile with pre-resolved IP address (or Xray local SOCKS5 bridge / urltest failover)
+        val effectiveFailover = if (upstreamSocksPort == null && profile.protocol != VpnProtocol.OPENCONNECT && failoverCandidates.size >= 2) {
+            val resolvedCandidates = failoverCandidates.take(16).mapNotNull { cand ->
+                if (TunnelEncryptionPolicy.blockingReason(cand) != null) return@mapNotNull null
+                val cleanHost = cand.serverAddress.removeSurrounding("[", "]")
+                val candIsIp = ipv4Literal.matches(cleanHost) || ':' in cleanHost
+                if (!preferIpv6 && ':' in cleanHost) return@mapNotNull null
+                val resolvedHost = if (candIsIp) cleanHost else resolveServerAddress(cleanHost, context, preferIpv6)
+                if (!preferIpv6 && ':' in resolvedHost) return@mapNotNull null
+                val origDom = cand.v2raySni.ifEmpty { if (!candIsIp) cleanHost else "" }
+                cand.copy(
+                    serverAddress = resolvedHost,
+                    v2raySni = origDom,
+                    v2rayHost = cand.v2rayHost.ifEmpty { origDom }
+                )
+            }
+            if (resolvedCandidates.size >= 2) buildFailoverGroup(resolvedCandidates, preferIpv6) else null
+        } else null
+
         if (upstreamSocksPort != null) {
             config.put("outbounds", JSONArray().apply {
                 put(JSONObject().apply {
@@ -226,6 +251,21 @@ object SingBoxConfigGenerator {
                     put("tag", "block")
                 })
             })
+        } else if (effectiveFailover != null) {
+            val (failoverOutbounds, failoverEndpoints) = effectiveFailover
+            if (failoverEndpoints.length() > 0) config.put("endpoints", failoverEndpoints)
+            config.put("outbounds", failoverOutbounds)
+            // Also ensure all failover server hostnames resolve via direct-dns
+            val dnsRulesArr = config.getJSONObject("dns").getJSONArray("rules")
+            val extraDomains = failoverCandidates.map { it.serverAddress.removeSurrounding("[", "]") }
+                .filter { it.isNotBlank() && !ipv4Literal.matches(it) && ':' !in it }
+                .distinct()
+            if (extraDomains.isNotEmpty()) {
+                val extraRule = JSONObject().put("domain", JSONArray(extraDomains)).put("server", "direct-dns")
+                val reordered = JSONArray().put(extraRule)
+                for (i in 0 until dnsRulesArr.length()) reordered.put(dnsRulesArr.get(i))
+                config.getJSONObject("dns").put("rules", reordered)
+            }
         } else if (profile.protocol == VpnProtocol.OPENCONNECT) {
             config.put("endpoints", JSONArray().put(JSONObject().apply {
                 put("type", "openconnect"); put("tag", "proxy"); put("system", false)
@@ -250,9 +290,42 @@ object SingBoxConfigGenerator {
             })
         } else config.put("outbounds", buildOutbounds(resolvedProfile))
 
+        // Phase 3: Proxy Chaining / WARP Relay (`detour: "chain-entry"`)
+        if (upstreamSocksPort == null && chainEntryProfile != null &&
+            chainEntryProfile.id != profile.id &&
+            TunnelEncryptionPolicy.blockingReason(chainEntryProfile) == null
+        ) {
+            val cClean = chainEntryProfile.serverAddress.removeSurrounding("[", "]")
+            val cIsIp = ipv4Literal.matches(cClean) || ':' in cClean
+            if (preferIpv6 || ':' !in cClean) {
+                val cResolved = if (cIsIp) cClean else resolveServerAddress(cClean, context, preferIpv6)
+                if (preferIpv6 || ':' !in cResolved) {
+                    val cOrigDom = chainEntryProfile.v2raySni.ifEmpty { if (!cIsIp) cClean else "" }
+                    val resolvedChain = chainEntryProfile.copy(
+                        serverAddress = cResolved,
+                        v2raySni = cOrigDom,
+                        v2rayHost = chainEntryProfile.v2rayHost.ifEmpty { cOrigDom },
+                        tlsFragment = profile.tlsFragment,
+                        tlsRecordFragment = profile.tlsRecordFragment
+                    )
+                    applyProxyChaining(config, resolvedChain, preferIpv6)
+                    if (!cIsIp && cClean.isNotBlank()) {
+                        val dnsRulesArr = config.getJSONObject("dns").getJSONArray("rules")
+                        val chainDnsRule = JSONObject().put("domain", JSONArray().put(cClean)).put("server", "direct-dns")
+                        val reordered = JSONArray().put(chainDnsRule)
+                        for (i in 0 until dnsRulesArr.length()) reordered.put(dnsRulesArr.get(i))
+                        config.getJSONObject("dns").put("rules", reordered)
+                    }
+                }
+            }
+        }
+
         // Route configuration
-        val isL3Endpoint = upstreamSocksPort == null &&
-            (profile.protocol == VpnProtocol.OPENCONNECT || profile.protocol == VpnProtocol.WIREGUARD)
+        val isL3Endpoint = upstreamSocksPort == null && (
+            profile.protocol == VpnProtocol.OPENCONNECT ||
+                profile.protocol == VpnProtocol.WIREGUARD ||
+                (effectiveFailover != null && effectiveFailover.second.length() > 0)
+            )
         config.put("route", JSONObject().apply {
             put("auto_detect_interface", true)
             put("override_android_vpn", true)
@@ -306,6 +379,11 @@ object SingBoxConfigGenerator {
                 })
                 // FakeIP must never be re-resolved or mistaken for a local/reserved address.
                 put(JSONObject().put("ip_cidr", JSONArray().put("198.18.0.0/15")).put("outbound", "proxy"))
+                // Phase 4: Custom user bypass domains route directly before DNS resolution/proxy
+                val customDomainRules = BypassRouting.customDomainRouteRules(profile.customBypassDomains)
+                for (i in 0 until customDomainRules.length()) {
+                    put(customDomainRules.getJSONObject(i))
+                }
                 // Direct route for local DNS servers (prevents routing loops and ensures resolution)
                 put(JSONObject().apply {
                     put("ip_cidr", JSONArray().apply {
@@ -342,6 +420,11 @@ object SingBoxConfigGenerator {
                 }
                 for (index in 0 until bypassRules.length()) {
                     put(bypassRules.getJSONObject(index))
+                }
+                // Phase 4: Custom user bypass IPs & CIDR subnets
+                val customIpRules = BypassRouting.customIpRouteRules(profile.customBypassIps)
+                for (i in 0 until customIpRules.length()) {
+                    put(customIpRules.getJSONObject(i))
                 }
 
                 // UDP/QUIC uses the same proxy policy as TCP; applications choose fallback themselves.
@@ -430,6 +513,71 @@ object SingBoxConfigGenerator {
         return if (decoded != null && decoded.size == 32) stripped else null
     }
 
+    /**
+     * Attaches `detour: "chain-entry"` to exit outbounds/endpoints and appends the entry relay node.
+     */
+    internal fun applyProxyChaining(config: JSONObject, chainEntry: VpnProfile, preferIpv6: Boolean) {
+        val outbounds = config.optJSONArray("outbounds") ?: JSONArray().also { config.put("outbounds", it) }
+        val endpoints = config.optJSONArray("endpoints")
+        for (i in 0 until outbounds.length()) {
+            val ob = outbounds.optJSONObject(i) ?: continue
+            val t = ob.optString("type")
+            if (t !in setOf("urltest", "selector", "direct", "block")) {
+                ob.put("detour", "chain-entry")
+            }
+        }
+        if (endpoints != null) {
+            for (i in 0 until endpoints.length()) {
+                endpoints.optJSONObject(i)?.put("detour", "chain-entry")
+            }
+        }
+        if (chainEntry.protocol == VpnProtocol.WIREGUARD) {
+            val eps = endpoints ?: JSONArray().also { config.put("endpoints", it) }
+            eps.put(buildWireGuardEndpoint(chainEntry, preferIpv6, tag = "chain-entry"))
+        } else {
+            outbounds.put(buildProxyOutbound(chainEntry, tag = "chain-entry"))
+        }
+    }
+
+    /**
+     * Builds sing-box 1.14 `urltest` outbound group tagged "proxy" across multiple candidate profiles
+     * (supporting both regular outbounds and WireGuard endpoints).
+     */
+    internal fun buildFailoverGroup(
+        candidates: List<VpnProfile>,
+        preferIpv6: Boolean,
+        interval: String = "3m",
+        tolerance: Int = 50
+    ): Pair<JSONArray, JSONArray>? {
+        val outbounds = JSONArray()
+        val endpoints = JSONArray()
+        val tags = mutableListOf<String>()
+        candidates.take(16).forEachIndexed { idx, cand ->
+            val tag = "node-$idx"
+            runCatching {
+                if (cand.protocol == VpnProtocol.WIREGUARD) {
+                    endpoints.put(buildWireGuardEndpoint(cand, preferIpv6, tag = tag))
+                } else {
+                    outbounds.put(buildProxyOutbound(cand, tag = tag))
+                }
+                tags.add(tag)
+            }
+        }
+        if (tags.size < 2) return null
+        outbounds.put(JSONObject().apply {
+            put("type", "urltest")
+            put("tag", "proxy")
+            put("outbounds", JSONArray(tags))
+            put("url", "https://www.gstatic.com/generate_204")
+            put("interval", interval)
+            put("tolerance", tolerance)
+            put("interrupt_exist_connections", false)
+        })
+        outbounds.put(JSONObject().put("type", "direct").put("tag", "direct"))
+        outbounds.put(JSONObject().put("type", "block").put("tag", "block"))
+        return outbounds to endpoints
+    }
+
     fun buildOutbounds(profile: VpnProfile): JSONArray {
         TunnelEncryptionPolicy.blockingReason(profile)?.let { throw IllegalArgumentException(it) }
         return JSONArray().apply {
@@ -450,9 +598,9 @@ object SingBoxConfigGenerator {
         }
     }
 
-    private fun buildProxyOutbound(profile: VpnProfile): JSONObject {
+    private fun buildProxyOutbound(profile: VpnProfile, tag: String = "proxy"): JSONObject {
         return JSONObject().apply {
-            put("tag", "proxy")
+            put("tag", tag)
 
             when (profile.protocol) {
                 VpnProtocol.HYSTERIA2 -> {
@@ -533,6 +681,11 @@ object SingBoxConfigGenerator {
                         if (alpnItems.isNotEmpty()) put("alpn", JSONArray(alpnItems))
                         val fp = profile.v2rayFp.trim().ifEmpty { "chrome" }
                         put("utls", JSONObject().put("enabled", true).put("fingerprint", fp))
+                        if (profile.tlsFragment) {
+                            put("fragment", true)
+                            put("fragment_fallback_delay", "500ms")
+                            if (profile.tlsRecordFragment) put("record_fragment", true)
+                        }
                     })
                 }
 
@@ -649,6 +802,11 @@ object SingBoxConfigGenerator {
                     put("fingerprint", profile.v2rayFp)
                 })
             }
+            if (profile.tlsFragment) {
+                put("fragment", true)
+                put("fragment_fallback_delay", "500ms")
+                if (profile.tlsRecordFragment) put("record_fragment", true)
+            }
         }
     }
 
@@ -691,6 +849,11 @@ object SingBoxConfigGenerator {
                     put("enabled", true)
                     put("fingerprint", profile.v2rayFp)
                 })
+            }
+            if (profile.tlsFragment) {
+                put("fragment", true)
+                put("fragment_fallback_delay", "500ms")
+                if (profile.tlsRecordFragment) put("record_fragment", true)
             }
         }
     }

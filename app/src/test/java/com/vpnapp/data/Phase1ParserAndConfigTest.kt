@@ -138,4 +138,74 @@ class Phase1ParserAndConfigTest {
         )
         assertEquals(2, V2RayLinkParser.parseImportPayload(b64Sub).size)
     }
+
+    @Test fun buildsSingBoxUrltestFailoverGroupAcrossMixedProtocolsIncludingWireGuard() {
+        val vless = V2RayLinkParser.parseLink("vless://00000000-0000-4000-8000-000000000050@192.0.2.50:443?security=tls&sni=a.example.com#N1")!!
+        val tuic = V2RayLinkParser.parseLink("tuic://00000000-0000-4000-8000-000000000051:pw@192.0.2.51:8443?sni=b.example.com#N2")!!
+        val wg = V2RayLinkParser.parseLink("wg://gA8Q2sL9zT4nV7bC1xE6rM0wK5jH3pF8yD2uN4vB9mQ=@192.0.2.52:2408?publickey=bF3kM9pW2xL7vN4qT8rH1cJ5yD6sA0eG3uZ8wB2nK4Y=&address=172.16.0.2/32#N3")!!
+
+        val pair = SingBoxConfigGenerator.buildFailoverGroup(listOf(vless, tuic, wg), preferIpv6 = false)
+        assertNotNull(pair)
+        val (outs, eps) = pair!!
+        assertEquals(1, eps.length())
+        assertEquals("node-2", eps.getJSONObject(0).getString("tag"))
+        val urltest = (0 until outs.length()).map { outs.getJSONObject(it) }
+            .first { it.getString("type") == "urltest" && it.getString("tag") == "proxy" }
+        assertEquals(3, urltest.getJSONArray("outbounds").length())
+        assertEquals("node-0", urltest.getJSONArray("outbounds").getString(0))
+        assertEquals("node-2", urltest.getJSONArray("outbounds").getString(2))
+        assertFalse(urltest.getBoolean("interrupt_exist_connections"))
+    }
+
+    @Test fun appliesSingBoxTlsFragmentAndProxyChainingDetour() {
+        val entry = V2RayLinkParser.parseLink("vless://00000000-0000-4000-8000-000000000060@192.0.2.60:443?security=tls&sni=entry.example.com#Entry")!!
+            .copy(tlsFragment = true, tlsRecordFragment = true)
+        val warpExit = V2RayLinkParser.parseLink("wg://gA8Q2sL9zT4nV7bC1xE6rM0wK5jH3pF8yD2uN4vB9mQ=@162.159.192.1:2408?publickey=bF3kM9pW2xL7vN4qT8rH1cJ5yD6sA0eG3uZ8wB2nK4Y=&address=172.16.0.2/32#WARP")!!
+        val cfg = JSONObject().apply {
+            put("endpoints", org.json.JSONArray().put(SingBoxConfigGenerator.buildWireGuardEndpoint(warpExit, false)))
+            put("outbounds", org.json.JSONArray().put(JSONObject().put("type", "direct").put("tag", "direct")))
+        }
+        SingBoxConfigGenerator.applyProxyChaining(cfg, entry, false)
+        assertEquals("chain-entry", cfg.getJSONArray("endpoints").getJSONObject(0).getString("detour"))
+        val chainOut = (0 until cfg.getJSONArray("outbounds").length())
+            .map { cfg.getJSONArray("outbounds").getJSONObject(it) }
+            .first { it.getString("tag") == "chain-entry" }
+        assertTrue(chainOut.getJSONObject("tls").getBoolean("fragment"))
+        assertEquals("500ms", chainOut.getJSONObject("tls").getString("fragment_fallback_delay"))
+        assertTrue(chainOut.getJSONObject("tls").getBoolean("record_fragment"))
+    }
+
+    @Test fun parsesIkev2LinksAndValidatesCustomBypassRules() {
+        val eap = V2RayLinkParser.parseLink("ikev2://alice:s3cr3t@vpn.example.com:500?auth=eap&remoteId=gw.example.com#Office%20IKEv2")!!
+        assertEquals(VpnProtocol.IKEV2, eap.protocol)
+        assertEquals("alice", eap.username)
+        assertEquals("s3cr3t", eap.password)
+        assertEquals("eap", eap.ikev2AuthType)
+        assertEquals("gw.example.com", eap.ikev2RemoteId)
+        assertNull(TunnelEncryptionPolicy.blockingReason(eap))
+
+        val psk = V2RayLinkParser.parseLink("ikev2://shared-key@198.51.100.10?auth=psk#PSK%20GW")!!
+        assertEquals(VpnProtocol.IKEV2, psk.protocol)
+        assertEquals("psk", psk.ikev2AuthType)
+        assertEquals("shared-key", psk.password)
+        assertNull(com.vpnapp.vpn.ikev2.Ikev2Engine.validateProfile(psk))
+
+        val missingCreds = VpnProfile(name = "Bad", serverAddress = "vpn.example.com", protocol = VpnProtocol.IKEV2)
+        assertNotNull(com.vpnapp.vpn.ikev2.Ikev2Engine.validateProfile(missingCreds))
+
+        val domains = com.vpnapp.vpn.TunnelPreferences.parseBypassDomains("https://Soft98.ir/path\n*.internal.local, soft98.ir")
+        assertEquals(listOf("soft98.ir", "internal.local"), domains)
+        val ips = com.vpnapp.vpn.TunnelPreferences.parseBypassIps("1.1.1.1\n10.50.0.0/16\n2001:db8::1")
+        assertEquals(listOf("1.1.1.1/32", "10.50.0.0/16", "2001:db8::1/128"), ips)
+
+        val dnsRules = com.vpnapp.vpn.singbox.BypassRouting.customDnsRules(domains)
+        assertEquals(2, dnsRules.length())
+        assertEquals("direct-dns", dnsRules.getJSONObject(0).getString("server"))
+        val domRouteRules = com.vpnapp.vpn.singbox.BypassRouting.customDomainRouteRules(domains)
+        assertEquals(2, domRouteRules.length())
+        assertEquals("direct", domRouteRules.getJSONObject(0).getString("outbound"))
+        val ipRouteRules = com.vpnapp.vpn.singbox.BypassRouting.customIpRouteRules(ips)
+        assertEquals(1, ipRouteRules.length())
+        assertEquals("10.50.0.0/16", ipRouteRules.getJSONObject(0).getJSONArray("ip_cidr").getString(1))
+    }
 }

@@ -179,6 +179,27 @@ class XrayConfigGeneratorTest {
         assertEquals(1280, wgSettings.getInt("mtu"))
         assertEquals(3, wgSettings.getJSONArray("reserved").length())
         assertEquals("162.159.192.1:2408", wgSettings.getJSONArray("peers").getJSONObject(0).getString("endpoint"))
+
+        // Phase 3: Xray finalmask.tcp fragment + dialerProxy chaining
+        val entry = baseVlessXhttp().copy(id = "entry-id", serverAddress = "192.0.2.70")
+        val exit = baseVlessXhttp().copy(
+            id = "exit-id",
+            serverAddress = "192.0.2.71",
+            tlsFragment = true,
+            tlsFragmentPackets = "tlshello",
+            tlsFragmentLength = "10-50",
+            tlsFragmentInterval = "10-20"
+        )
+        val chainJson = JSONObject(XrayConfigGenerator.generate(exit, socksPort = 19005, chainEntryProfile = entry))
+        val outs = chainJson.getJSONArray("outbounds")
+        val proxyOut = outs.getJSONObject(0)
+        val chainOut = outs.getJSONObject(1)
+        assertEquals("chain-entry", proxyOut.getJSONObject("streamSettings").getJSONObject("sockopt").getString("dialerProxy"))
+        assertFalse("Inner hop must not duplicate finalmask fragment", proxyOut.getJSONObject("streamSettings").has("finalmask"))
+        assertEquals("chain-entry", chainOut.getString("tag"))
+        val tcpMasks = chainOut.getJSONObject("streamSettings").getJSONObject("finalmask").getJSONArray("tcp")
+        assertEquals("fragment", tcpMasks.getJSONObject(0).getString("type"))
+        assertEquals("tlshello", tcpMasks.getJSONObject(0).getJSONObject("settings").getString("packets"))
     }
 
     @Test

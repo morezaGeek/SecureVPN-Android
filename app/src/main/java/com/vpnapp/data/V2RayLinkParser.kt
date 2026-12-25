@@ -15,7 +15,7 @@ object V2RayLinkParser {
     private val SUPPORTED_SCHEMES = listOf(
         "vless://", "vmess://", "trojan://", "ss://",
         "hysteria2://", "hy2://", "tuic://", "anytls://",
-        "wireguard://", "wg://"
+        "wireguard://", "wg://", "ikev2://"
     )
 
     /** Subscription URLs can contain provider credentials, so they must never be sent over cleartext HTTP. */
@@ -207,7 +207,52 @@ object V2RayLinkParser {
             lower.startsWith("tuic://") -> parseTuic(trimmedLink)
             lower.startsWith("anytls://") -> parseAnyTls(trimmedLink)
             lower.startsWith("wireguard://") || lower.startsWith("wg://") -> parseWireGuard(trimmedLink)
+            lower.startsWith("ikev2://") -> parseIkev2(trimmedLink)
             else -> null
+        }
+    }
+
+    /**
+     * Parse IKEv2 share link
+     * Format: ikev2://username:password@host[:500]?auth=eap&remoteId=gw.example.com#name
+     * Or PSK: ikev2://psk@host[:500]?auth=psk&remoteId=gw.example.com#name
+     */
+    private fun parseIkev2(link: String): VpnProfile? {
+        return try {
+            val uri = parseLenientUri(link) ?: return null
+            val host = uri.host
+            val port = uri.port ?: 500
+            val name = uri.fragment?.takeIf { it.isNotBlank() } ?: "IKEv2-$host"
+            val p = uri.params
+            val auth = (p["auth"] ?: p["authType"] ?: "eap").trim().lowercase().let {
+                if (it == "psk") "psk" else "eap"
+            }
+            val rawInfo = uri.rawUserInfo.orEmpty()
+            val colonIdx = rawInfo.indexOf(':')
+            val username: String
+            val password: String
+            if (auth == "psk") {
+                username = ""
+                password = if (colonIdx >= 0) percentDecode(rawInfo.substring(colonIdx + 1)) else percentDecode(rawInfo)
+            } else {
+                username = if (colonIdx >= 0) percentDecode(rawInfo.substring(0, colonIdx)) else percentDecode(rawInfo)
+                password = if (colonIdx >= 0) percentDecode(rawInfo.substring(colonIdx + 1)) else ""
+            }
+            val remoteId = (p["remoteId"] ?: p["remote_id"] ?: p["identity"] ?: "").trim()
+            val mtu = p["mtu"]?.toIntOrNull()?.coerceIn(1280, 1500) ?: 1400
+            VpnProfile(
+                name = name,
+                serverAddress = host,
+                protocol = VpnProtocol.IKEV2,
+                port = port,
+                username = username,
+                password = password,
+                mtu = mtu,
+                ikev2AuthType = auth,
+                ikev2RemoteId = remoteId
+            )
+        } catch (_: Exception) {
+            null
         }
     }
 

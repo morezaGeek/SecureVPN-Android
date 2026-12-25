@@ -50,6 +50,8 @@ object ProfileConnectionExtras {
         putExtra("wg_address", profile.wgAddress)
         putExtra("wg_reserved", profile.wgReserved)
         putExtra("wg_keepalive", profile.wgKeepalive)
+        putExtra("ikev2_auth_type", profile.ikev2AuthType)
+        putExtra("ikev2_remote_id", profile.ikev2RemoteId)
         putExtra(VpnConnectionService.EXTRA_DISABLE_DTLS, profile.disableDtls)
         putExtra(VpnConnectionService.EXTRA_USE_NATIVE, profile.useNative)
         putExtra(VpnConnectionService.EXTRA_OPENCONNECT_GROUP, profile.openConnectGroup)

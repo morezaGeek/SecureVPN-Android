@@ -74,6 +74,8 @@ class SingBoxEngine(
     private var commandServer: CommandServer? = null
     private var probeEndpoint: ProbeEndpoint? = null
     private var xrayUpstreamPort: Int? = null
+    private var activeFailoverCandidates: List<VpnProfile> = emptyList()
+    private var activeChainEntry: VpnProfile? = null
     private val isRunning = AtomicBoolean(false)
     
     // Store the interface update listener for sing-box to know about network changes
@@ -85,9 +87,16 @@ class SingBoxEngine(
      * Start sing-box service with the given profile
      */
     @Synchronized
-    fun start(profile: VpnProfile, upstreamSocksPort: Int? = null) {
+    fun start(
+        profile: VpnProfile,
+        upstreamSocksPort: Int? = null,
+        failoverCandidates: List<VpnProfile> = emptyList(),
+        chainEntryProfile: VpnProfile? = null
+    ) {
         protectOpenConnectSockets = upstreamSocksPort == null && profile.protocol == com.vpnapp.data.VpnProtocol.OPENCONNECT
         xrayUpstreamPort = upstreamSocksPort
+        activeFailoverCandidates = failoverCandidates
+        activeChainEntry = chainEntryProfile
         if (isRunning.getAndSet(true)) {
             callback.onError("Already running")
             return
@@ -95,14 +104,20 @@ class SingBoxEngine(
 
         try {
             callback.onLog(
-                if (upstreamSocksPort != null) "Generating sing-box TUN bridge configuration (Xray upstream :$upstreamSocksPort)..."
-                else "Generating sing-box configuration..."
+                when {
+                    upstreamSocksPort != null -> "Generating sing-box TUN bridge configuration (Xray upstream :$upstreamSocksPort)..."
+                    failoverCandidates.size >= 2 -> "Generating sing-box Smart Auto-Failover (urltest) config across ${failoverCandidates.size} servers..."
+                    chainEntryProfile != null -> "Generating sing-box multi-hop chain config via ${chainEntryProfile.name}..."
+                    else -> "Generating sing-box configuration..."
+                }
             )
             
             // Generate configuration
             val probe = ProbeEndpoint.create()
             probeEndpoint = probe
-            val config = SingBoxConfigGenerator.generate(profile, context, probe, runtimeDns, upstreamSocksPort)
+            val config = SingBoxConfigGenerator.generate(
+                profile, context, probe, runtimeDns, upstreamSocksPort, failoverCandidates, chainEntryProfile
+            )
             logDnsMode()
             
             // Save to file for debugging purposes
@@ -158,9 +173,17 @@ class SingBoxEngine(
      * Stop sing-box service
      */
     @Synchronized
-    fun reloadRouting(profile: VpnProfile) {
+    fun reloadRouting(
+        profile: VpnProfile,
+        failoverCandidates: List<VpnProfile> = activeFailoverCandidates,
+        chainEntryProfile: VpnProfile? = activeChainEntry
+    ) {
         check(isRunning.get()) { "Sing-box is not running" }
-        val config = SingBoxConfigGenerator.generate(profile, context, probeEndpoint, runtimeDns, xrayUpstreamPort)
+        activeFailoverCandidates = failoverCandidates
+        activeChainEntry = chainEntryProfile
+        val config = SingBoxConfigGenerator.generate(
+            profile, context, probeEndpoint, runtimeDns, xrayUpstreamPort, failoverCandidates, chainEntryProfile
+        )
         val server = checkNotNull(commandServer) { "Sing-box command server is unavailable" }
         synchronized(trafficLock) { trafficGeneration++ }
         trafficClient?.disconnect();trafficClient=null

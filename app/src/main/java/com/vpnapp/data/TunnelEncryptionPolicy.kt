@@ -39,6 +39,8 @@ object TunnelEncryptionPolicy {
                 "This WireGuard profile is missing its private key or peer public key."
         }
 
+        VpnProtocol.IKEV2 -> com.vpnapp.vpn.ikev2.Ikev2Engine.validateProfile(profile)
+
         // OpenConnect and SSTP use TLS; Trojan, Hysteria2, TUIC, and AnyTLS always create TLS
         // configuration in Sing-box.
         VpnProtocol.OPENCONNECT, VpnProtocol.SSTP, VpnProtocol.TROJAN,

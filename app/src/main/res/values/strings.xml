@@ -1,3 +1,8 @@
 <resources>
     <string name="app_name">SecureVPN</string>
+    <string name="qs_tile_label">SecureVPN</string>
+    <string name="settings_title">Settings</string>
+    <string name="logs_title">Connection Logs</string>
+    <string name="status_connected">Connected</string>
+    <string name="status_disconnected">Disconnected</string>
 </resources>

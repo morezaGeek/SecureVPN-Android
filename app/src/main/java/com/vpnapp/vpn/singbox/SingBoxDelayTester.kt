@@ -57,7 +57,7 @@ object SingBoxDelayTester {
         testSlots.withPermit {
             withTimeoutOrNull(PROBE_TIMEOUT_MS) {
                 cancellableProbe { resources ->
-                    if (profile.protocol == VpnProtocol.OPENCONNECT || profile.protocol == VpnProtocol.SSTP) {
+                    if (profile.protocol == VpnProtocol.OPENCONNECT || profile.protocol == VpnProtocol.SSTP || profile.protocol == VpnProtocol.IKEV2) {
                         testTlsServerDelay(profile, resources)
                     } else {
                         val coreMode = com.vpnapp.vpn.xray.VpnCoreEngine.readMode(context)

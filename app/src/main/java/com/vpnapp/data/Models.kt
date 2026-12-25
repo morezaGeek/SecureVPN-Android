@@ -5,6 +5,7 @@ import java.util.UUID
 // VPN Protocol types
 enum class VpnProtocol(val displayName: String, val description: String) {
     OPENCONNECT("OpenConnect", "Cisco AnyConnect compatible"),
+    IKEV2("IKEv2", "Native Android 11+ IKEv2 / IPsec"),
     SSTP("SSTP", "Microsoft Secure Socket Tunneling"),
     VLESS("VLESS", "V2Ray VLESS Protocol"),
     VMESS("VMess", "V2Ray VMess Protocol"),
@@ -53,6 +54,10 @@ data class VpnProfile(
     val useNative: Boolean = true,       // Use native libopenconnect for DTLS
     val disableDtls: Boolean = false,    // Enable DTLS by default
     val mtu: Int = 1400,                 // Custom MTU
+
+    // IKEv2 specific (Android 11+ VpnManager)
+    val ikev2AuthType: String = "eap",   // "eap" (EAP-MSCHAPv2) or "psk"
+    val ikev2RemoteId: String = "",      // Optional remote identity (defaults to serverAddress)
     
     // Server location (for flag display)
     val countryCode: String = "",        // 2-letter country code (US, DE, JP, etc.)
@@ -118,6 +123,17 @@ data class VpnProfile(
     // Content filtering (applied at DNS & routing layers via sing-box action: reject)
     val blockAds: Boolean = false,
     val blockMalware: Boolean = false,
+
+    // Phase 3: Anti-Censorship TLS Fragment (runtime settings mirror)
+    val tlsFragment: Boolean = false,
+    val tlsFragmentPackets: String = "tlshello",
+    val tlsFragmentLength: String = "10-50",
+    val tlsFragmentInterval: String = "10-20",
+    val tlsRecordFragment: Boolean = false,
+
+    // Phase 4: Custom bypass domains and IPs (runtime settings mirror)
+    val customBypassDomains: List<String> = emptyList(),
+    val customBypassIps: List<String> = emptyList(),
     
     // Subscription reference
     val subscriptionId: String? = null,

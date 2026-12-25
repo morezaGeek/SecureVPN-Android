@@ -9,6 +9,43 @@ object BypassRouting {
 
     val CRITICAL_DOMAIN_SUFFIXES: List<String> = listOf(".gov.ir", ".shaparak.ir")
 
+    /** Direct DNS rules for user-defined custom bypass domains and their subdomains. */
+    fun customDnsRules(customDomains: List<String>): JSONArray = JSONArray().apply {
+        if (customDomains.isEmpty()) return@apply
+        val suffixes = customDomains.flatMap { listOf(it, ".$it") }.distinct()
+        put(JSONObject().apply {
+            put("domain", JSONArray(customDomains))
+            put("server", "direct-dns")
+        })
+        put(JSONObject().apply {
+            put("domain_suffix", JSONArray(suffixes))
+            put("server", "direct-dns")
+        })
+    }
+
+    /** Direct route rules for user-defined custom bypass domains. */
+    fun customDomainRouteRules(customDomains: List<String>): JSONArray = JSONArray().apply {
+        if (customDomains.isEmpty()) return@apply
+        val suffixes = customDomains.flatMap { listOf(it, ".$it") }.distinct()
+        put(JSONObject().apply {
+            put("domain", JSONArray(customDomains))
+            put("outbound", "direct")
+        })
+        put(JSONObject().apply {
+            put("domain_suffix", JSONArray(suffixes))
+            put("outbound", "direct")
+        })
+    }
+
+    /** Direct route rules for user-defined custom bypass IPs / CIDRs. */
+    fun customIpRouteRules(customIps: List<String>): JSONArray = JSONArray().apply {
+        if (customIps.isEmpty()) return@apply
+        put(JSONObject().apply {
+            put("ip_cidr", JSONArray(customIps))
+            put("outbound", "direct")
+        })
+    }
+
     /** Local binary `.srs` rule-set definitions for sing-box 1.14 `route.rule_set`, selectively loaded by enabled features. */
     fun precisionRuleSets(
         rulesDir: File,

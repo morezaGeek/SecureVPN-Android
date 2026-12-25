@@ -107,6 +107,67 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
     private val _blockMalware = MutableStateFlow(false)
     val blockMalware: StateFlow<Boolean> = _blockMalware.asStateFlow()
 
+    private val _autoFailover = MutableStateFlow(false)
+    val autoFailover: StateFlow<Boolean> = _autoFailover.asStateFlow()
+
+    private val _autoConnectOnLaunch = MutableStateFlow(false)
+    val autoConnectOnLaunch: StateFlow<Boolean> = _autoConnectOnLaunch.asStateFlow()
+
+    private val _autoConnectOnBoot = MutableStateFlow(false)
+    val autoConnectOnBoot: StateFlow<Boolean> = _autoConnectOnBoot.asStateFlow()
+
+    private val _tlsFragment = MutableStateFlow(false)
+    val tlsFragment: StateFlow<Boolean> = _tlsFragment.asStateFlow()
+
+    private val _tlsFragmentPackets = MutableStateFlow("tlshello")
+    val tlsFragmentPackets: StateFlow<String> = _tlsFragmentPackets.asStateFlow()
+
+    private val _tlsFragmentLength = MutableStateFlow("10-50")
+    val tlsFragmentLength: StateFlow<String> = _tlsFragmentLength.asStateFlow()
+
+    private val _tlsFragmentInterval = MutableStateFlow("10-20")
+    val tlsFragmentInterval: StateFlow<String> = _tlsFragmentInterval.asStateFlow()
+
+    private val _tlsRecordFragment = MutableStateFlow(false)
+    val tlsRecordFragment: StateFlow<Boolean> = _tlsRecordFragment.asStateFlow()
+
+    private val _chainProxyProfileId = MutableStateFlow("")
+    val chainProxyProfileId: StateFlow<String> = _chainProxyProfileId.asStateFlow()
+
+    private val _customBypassDomains = MutableStateFlow("")
+    val customBypassDomains: StateFlow<String> = _customBypassDomains.asStateFlow()
+
+    private val _customBypassIps = MutableStateFlow("")
+    val customBypassIps: StateFlow<String> = _customBypassIps.asStateFlow()
+
+    private val _appLanguage = MutableStateFlow(
+        com.vpnapp.ui.i18n.AppLanguage.parse(
+            application.getSharedPreferences("vpn_app_prefs", 0).getString(TunnelPreferences.APP_LANGUAGE_KEY, "system")
+        )
+    )
+    val appLanguage: StateFlow<com.vpnapp.ui.i18n.AppLanguage> = _appLanguage.asStateFlow()
+
+    fun setAppLanguage(language: com.vpnapp.ui.i18n.AppLanguage) {
+        _appLanguage.value = language
+        getApplication<Application>().getSharedPreferences("vpn_app_prefs", android.content.Context.MODE_PRIVATE)
+            .edit().putString(TunnelPreferences.APP_LANGUAGE_KEY, language.key).apply()
+    }
+
+    fun restoreEncryptedBackup(restored: SvpnBackupCodec.RestoredBackup) {
+        for (p in restored.profiles) {
+            addProfile(p)
+        }
+        val existingUrls = _subscriptions.value.map { it.url }.toSet()
+        for (s in restored.subscriptions) {
+            if (s.url !in existingUrls) {
+                addSubscription(s.url, s.name)
+            }
+        }
+    }
+
+    private var ikev2MonitorJob: Job? = null
+    private var pendingIkev2Profile: VpnProfile? = null
+
     private val _forceXhttpStreamUp = MutableStateFlow(application.getSharedPreferences("vpn_app_prefs", 0)
         .getBoolean(XHttpModePolicy.PREFERENCE_KEY, true))
     val forceXhttpStreamUp: StateFlow<Boolean> = _forceXhttpStreamUp.asStateFlow()
@@ -268,6 +329,17 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
         _bypassPrivateIps.value = prefs.getBoolean("bypass_private_ips", true)
         _blockAds.value = prefs.getBoolean(TunnelPreferences.BLOCK_ADS_KEY, false)
         _blockMalware.value = prefs.getBoolean(TunnelPreferences.BLOCK_MALWARE_KEY, false)
+        _autoFailover.value = prefs.getBoolean(TunnelPreferences.AUTO_FAILOVER_KEY, false)
+        _autoConnectOnLaunch.value = prefs.getBoolean(TunnelPreferences.AUTO_CONNECT_LAUNCH_KEY, false)
+        _autoConnectOnBoot.value = prefs.getBoolean(TunnelPreferences.AUTO_CONNECT_BOOT_KEY, false)
+        _tlsFragment.value = prefs.getBoolean(TunnelPreferences.TLS_FRAGMENT_KEY, false)
+        _tlsFragmentPackets.value = prefs.getString(TunnelPreferences.TLS_FRAGMENT_PACKETS_KEY, "tlshello") ?: "tlshello"
+        _tlsFragmentLength.value = prefs.getString(TunnelPreferences.TLS_FRAGMENT_LENGTH_KEY, "10-50") ?: "10-50"
+        _tlsFragmentInterval.value = prefs.getString(TunnelPreferences.TLS_FRAGMENT_INTERVAL_KEY, "10-20") ?: "10-20"
+        _tlsRecordFragment.value = prefs.getBoolean(TunnelPreferences.TLS_RECORD_FRAGMENT_KEY, false)
+        _chainProxyProfileId.value = prefs.getString(TunnelPreferences.CHAIN_PROXY_PROFILE_ID_KEY, "") ?: ""
+        _customBypassDomains.value = prefs.getString(TunnelPreferences.CUSTOM_BYPASS_DOMAINS_KEY, "") ?: ""
+        _customBypassIps.value = prefs.getString(TunnelPreferences.CUSTOM_BYPASS_IPS_KEY, "") ?: ""
         val savedExcludedApps = prefs.getStringSet("excluded_apps", emptySet())?.toList() ?: emptyList()
         _excludedApps.value = savedExcludedApps
         Log.d("VpnViewModel", "Loaded ${savedExcludedApps.size} excluded apps from preferences")
@@ -408,6 +480,204 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
         applyRoutingSettings()
     }
 
+    fun setAutoFailover(enabled: Boolean) {
+        _autoFailover.value = enabled
+        getApplication<Application>().getSharedPreferences("vpn_app_prefs", android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(TunnelPreferences.AUTO_FAILOVER_KEY, enabled)
+            .apply()
+        applyRoutingSettings()
+    }
+
+    fun setAutoConnectOnLaunch(enabled: Boolean) {
+        _autoConnectOnLaunch.value = enabled
+        getApplication<Application>().getSharedPreferences("vpn_app_prefs", android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(TunnelPreferences.AUTO_CONNECT_LAUNCH_KEY, enabled)
+            .apply()
+    }
+
+    fun setAutoConnectOnBoot(enabled: Boolean) {
+        _autoConnectOnBoot.value = enabled
+        getApplication<Application>().getSharedPreferences("vpn_app_prefs", android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(TunnelPreferences.AUTO_CONNECT_BOOT_KEY, enabled)
+            .apply()
+    }
+
+    fun setTlsFragment(enabled: Boolean) {
+        _tlsFragment.value = enabled
+        getApplication<Application>().getSharedPreferences("vpn_app_prefs", android.content.Context.MODE_PRIVATE)
+            .edit().putBoolean(TunnelPreferences.TLS_FRAGMENT_KEY, enabled).apply()
+        applyRoutingSettings()
+    }
+
+    fun setTlsFragmentConfig(packets: String, length: String, interval: String, recordFragment: Boolean) {
+        val cleanPackets = packets.trim().ifEmpty { "tlshello" }
+        val cleanLength = length.trim().ifEmpty { "10-50" }
+        val cleanInterval = interval.trim().ifEmpty { "10-20" }
+        _tlsFragmentPackets.value = cleanPackets
+        _tlsFragmentLength.value = cleanLength
+        _tlsFragmentInterval.value = cleanInterval
+        _tlsRecordFragment.value = recordFragment
+        getApplication<Application>().getSharedPreferences("vpn_app_prefs", android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putString(TunnelPreferences.TLS_FRAGMENT_PACKETS_KEY, cleanPackets)
+            .putString(TunnelPreferences.TLS_FRAGMENT_LENGTH_KEY, cleanLength)
+            .putString(TunnelPreferences.TLS_FRAGMENT_INTERVAL_KEY, cleanInterval)
+            .putBoolean(TunnelPreferences.TLS_RECORD_FRAGMENT_KEY, recordFragment)
+            .apply()
+        applyRoutingSettings()
+    }
+
+    fun setChainProxyProfileId(profileId: String) {
+        _chainProxyProfileId.value = profileId
+        getApplication<Application>().getSharedPreferences("vpn_app_prefs", android.content.Context.MODE_PRIVATE)
+            .edit().putString(TunnelPreferences.CHAIN_PROXY_PROFILE_ID_KEY, profileId).apply()
+        applyRoutingSettings()
+    }
+
+    fun setCustomBypassRules(domainsRaw: String, ipsRaw: String) {
+        val cleanDomains = TunnelPreferences.parseBypassDomains(domainsRaw).joinToString("\n")
+        val cleanIps = TunnelPreferences.parseBypassIps(ipsRaw).joinToString("\n")
+        _customBypassDomains.value = cleanDomains
+        _customBypassIps.value = cleanIps
+        getApplication<Application>().getSharedPreferences("vpn_app_prefs", android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putString(TunnelPreferences.CUSTOM_BYPASS_DOMAINS_KEY, cleanDomains)
+            .putString(TunnelPreferences.CUSTOM_BYPASS_IPS_KEY, cleanIps)
+            .apply()
+        applyRoutingSettings()
+    }
+
+    /** Native Android 11+ (API 30+) IKEv2 connection via android.net.VpnManager. */
+    fun connectIkev2(profile: VpnProfile, onNeedConsent: (android.content.Intent) -> Unit) {
+        if (!com.vpnapp.vpn.ikev2.Ikev2Engine.isSupported()) {
+            rejectInsecureProfile(profile, "Native IKEv2 requires Android 11 (API 30) or newer.")
+            return
+        }
+        val err = com.vpnapp.vpn.ikev2.Ikev2Engine.validateProfile(profile)
+        if (err != null) {
+            rejectInsecureProfile(profile, err)
+            return
+        }
+        pendingIkev2Profile = profile
+        connect()
+        addLog(profile.id, profile.name, LogLevel.INFO, "Provisioning native Android IKEv2/IPsec profile (${profile.serverAddress})...")
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                val consentIntent = com.vpnapp.vpn.ikev2.Ikev2Engine.provision(getApplication(), profile)
+                if (consentIntent != null) {
+                    onNeedConsent(consentIntent)
+                } else {
+                    completeIkev2Start(profile)
+                }
+            }
+        } catch (e: Exception) {
+            pendingIkev2Profile = null
+            _connectionInfo.update { it.copy(state = ConnectionState.ERROR, errorMessage = "IKEv2 setup failed: ${e.message}") }
+            addLog(profile.id, profile.name, LogLevel.ERROR, "IKEv2 setup failed: ${e.message}")
+        }
+    }
+
+    fun completeIkev2Start(overrideProfile: VpnProfile? = null) {
+        val profile = overrideProfile ?: pendingIkev2Profile ?: _selectedProfile.value ?: return
+        pendingIkev2Profile = null
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) return
+        ikev2MonitorJob?.cancel()
+        try {
+            com.vpnapp.vpn.ikev2.Ikev2Engine.start(getApplication())
+            addLog(profile.id, profile.name, LogLevel.INFO, "Starting Android native IKEv2/IPsec tunnel...")
+        } catch (e: Exception) {
+            _connectionInfo.update { it.copy(state = ConnectionState.ERROR, errorMessage = "IKEv2 start failed: ${e.message}") }
+            addLog(profile.id, profile.name, LogLevel.ERROR, "IKEv2 start failed: ${e.message}")
+            return
+        }
+        val gen = ++connectionGeneration
+        ikev2MonitorJob = viewModelScope.launch(Dispatchers.IO) {
+            val deadline = android.os.SystemClock.elapsedRealtime() + 20_000L
+            var vpnNet: Network? = null
+            while (android.os.SystemClock.elapsedRealtime() < deadline && gen == connectionGeneration) {
+                coroutineContext.ensureActive()
+                vpnNet = tunnelNetwork()
+                if (vpnNet != null) break
+                delay(350)
+            }
+            if (gen != connectionGeneration) return@launch
+            if (vpnNet == null) {
+                runCatching { com.vpnapp.vpn.ikev2.Ikev2Engine.stop(getApplication()) }
+                _connectionInfo.update {
+                    it.copy(state = ConnectionState.ERROR, errorMessage = "IKEv2 connection timed out — verify server, Remote ID, and credentials")
+                }
+                addLog(profile.id, profile.name, LogLevel.ERROR, "IKEv2 handshake timed out after 20s")
+                return@launch
+            }
+            val startElapsed = android.os.SystemClock.elapsedRealtime()
+            val linkProps = runCatching { connectivity.getLinkProperties(vpnNet) }.getOrNull()
+            val privateIp = linkProps?.linkAddresses?.firstOrNull { it.address is java.net.Inet4Address }
+                ?.address?.hostAddress ?: "IKEv2"
+            _connectionInfo.update { info ->
+                info.copy(
+                    state = ConnectionState.CONNECTED,
+                    profile = profile,
+                    errorMessage = null,
+                    stats = info.stats.copy(
+                        privateIp = privateIp,
+                        publicIp = "Checking...",
+                        mtu = profile.mtu,
+                        transportProtocol = "IKEv2/IPsec",
+                        activeCore = "Android Native IKEv2"
+                    )
+                )
+            }
+            addLog(profile.id, profile.name, LogLevel.SUCCESS, "Native Android IKEv2/IPsec connected ($privateIp)")
+            fetchGeoInfo()
+            checkPing(profile.id, profile.name)
+            startLivePingLoop(initialDelayMs = LIVE_PING_INTERVAL_MS)
+            while (gen == connectionGeneration && _connectionInfo.value.state == ConnectionState.CONNECTED) {
+                delay(1000)
+                if (tunnelNetwork() == null) {
+                    _connectionInfo.update {
+                        it.copy(state = ConnectionState.DISCONNECTED, errorMessage = null)
+                    }
+                    addLog(profile.id, profile.name, LogLevel.INFO, "IKEv2 tunnel closed")
+                    break
+                }
+                val secs = (android.os.SystemClock.elapsedRealtime() - startElapsed) / 1000L
+                _connectionInfo.update { it.copy(stats = it.stats.copy(connectedTime = secs)) }
+            }
+        }
+    }
+
+    fun cancelIkev2Consent() {
+        pendingIkev2Profile = null
+        _connectionInfo.update { it.copy(state = ConnectionState.DISCONNECTED, errorMessage = null) }
+    }
+
+    fun disconnectIkev2() {
+        connectionGeneration++
+        ikev2MonitorJob?.cancel()
+        ikev2MonitorJob = null
+        livePingJob?.cancel()
+        pingJob?.cancel()
+        geoInfoJob?.cancel()
+        pendingIkev2Profile = null
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            com.vpnapp.vpn.ikev2.Ikev2Engine.stop(getApplication())
+        }
+        val active = _connectionInfo.value.profile
+        _connectionInfo.update {
+            it.copy(
+                state = ConnectionState.DISCONNECTED,
+                errorMessage = null,
+                stats = ConnectionStats(originalIp = it.stats.originalIp)
+            )
+        }
+        if (active != null) {
+            addLog(active.id, active.name, LogLevel.INFO, "Disconnected native IKEv2")
+        }
+    }
+
     fun setBypassPrivateIps(enabled: Boolean) {
         _bypassPrivateIps.value = enabled
         getApplication<Application>().getSharedPreferences("vpn_app_prefs", android.content.Context.MODE_PRIVATE)
@@ -430,6 +700,15 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
                     putExtra("bypass_private_ips", _bypassPrivateIps.value)
                     putExtra("block_ads", _blockAds.value)
                     putExtra("block_malware", _blockMalware.value)
+                    putExtra("auto_failover", _autoFailover.value)
+                    putExtra("tls_fragment", _tlsFragment.value)
+                    putExtra("tls_fragment_packets", _tlsFragmentPackets.value)
+                    putExtra("tls_fragment_length", _tlsFragmentLength.value)
+                    putExtra("tls_fragment_interval", _tlsFragmentInterval.value)
+                    putExtra("tls_record_fragment", _tlsRecordFragment.value)
+                    putExtra("chain_proxy_profile_id", _chainProxyProfileId.value)
+                    putExtra("custom_bypass_domains", _customBypassDomains.value)
+                    putExtra("custom_bypass_ips", _customBypassIps.value)
                 })
             }
         }

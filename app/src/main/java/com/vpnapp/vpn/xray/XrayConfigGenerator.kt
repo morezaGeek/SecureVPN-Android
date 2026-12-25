@@ -31,7 +31,9 @@ object XrayConfigGenerator {
         profile: VpnProfile,
         socksPort: Int,
         httpPort: Int? = null,
-        resolvedServerAddress: String? = null
+        resolvedServerAddress: String? = null,
+        chainEntryProfile: VpnProfile? = null,
+        resolvedChainAddress: String? = null
     ): String {
         TunnelEncryptionPolicy.blockingReason(profile)?.let { throw IllegalArgumentException(it) }
         require(VpnCoreEngine.supportsXray(profile.protocol)) {
@@ -72,7 +74,34 @@ object XrayConfigGenerator {
         }
 
         val outbounds = JSONArray().apply {
-            put(buildProxyOutbound(effectiveProfile))
+            val proxyOut = buildProxyOutbound(effectiveProfile)
+            val canChain = chainEntryProfile != null &&
+                chainEntryProfile.id != profile.id &&
+                VpnCoreEngine.supportsXray(chainEntryProfile.protocol) &&
+                proxyOut.has("streamSettings")
+            if (canChain) {
+                val cAddr = (resolvedChainAddress ?: chainEntryProfile!!.serverAddress).removeSurrounding("[", "]")
+                val cOrigDom = chainEntryProfile.v2raySni.ifEmpty {
+                    if (!isIpAddress(chainEntryProfile.serverAddress)) chainEntryProfile.serverAddress.removeSurrounding("[", "]") else ""
+                }
+                val effChain = chainEntryProfile.copy(
+                    serverAddress = cAddr,
+                    v2raySni = cOrigDom,
+                    v2rayHost = chainEntryProfile.v2rayHost.ifEmpty { cOrigDom },
+                    tlsFragment = profile.tlsFragment,
+                    tlsFragmentPackets = profile.tlsFragmentPackets,
+                    tlsFragmentLength = profile.tlsFragmentLength,
+                    tlsFragmentInterval = profile.tlsFragmentInterval
+                )
+                val ss = proxyOut.getJSONObject("streamSettings")
+                ss.remove("finalmask")
+                val sockopt = ss.optJSONObject("sockopt") ?: JSONObject().also { ss.put("sockopt", it) }
+                sockopt.put("dialerProxy", "chain-entry")
+                put(proxyOut)
+                put(buildProxyOutbound(effChain, tag = "chain-entry"))
+            } else {
+                put(proxyOut)
+            }
             put(JSONObject().apply {
                 put("tag", "direct")
                 put("protocol", "freedom")
@@ -97,8 +126,8 @@ object XrayConfigGenerator {
         return root.toString(2)
     }
 
-    fun buildProxyOutbound(profile: VpnProfile): JSONObject {
-        val outbound = JSONObject().put("tag", "proxy")
+    fun buildProxyOutbound(profile: VpnProfile, tag: String = "proxy"): JSONObject {
+        val outbound = JSONObject().put("tag", tag)
         when (profile.protocol) {
             VpnProtocol.VLESS -> {
                 val enc = profile.vlessEncryption.trim().ifEmpty { "none" }
@@ -283,6 +312,18 @@ object XrayConfigGenerator {
                 put("tcpKeepAliveIdle", 30)
                 put("tcpKeepAliveInterval", 15)
             })
+
+            // Phase 3: Xray-core 26.12 native TLS fragment via `streamSettings.finalmask.tcp`
+            if (profile.tlsFragment) {
+                put("finalmask", JSONObject().put("tcp", JSONArray().put(JSONObject().apply {
+                    put("type", "fragment")
+                    put("settings", JSONObject().apply {
+                        put("packets", profile.tlsFragmentPackets.trim().ifEmpty { "tlshello" })
+                        put("length", profile.tlsFragmentLength.trim().ifEmpty { "10-50" })
+                        put("interval", profile.tlsFragmentInterval.trim().ifEmpty { "10-20" })
+                    })
+                })))
+            }
         }
     }
 }

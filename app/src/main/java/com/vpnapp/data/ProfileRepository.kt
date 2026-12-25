@@ -209,6 +209,8 @@ class ProfileRepository(context: Context) {
             put("wgAddress", profile.wgAddress)
             put("wgReserved", profile.wgReserved)
             put("wgKeepalive", profile.wgKeepalive)
+            put("ikev2AuthType", profile.ikev2AuthType)
+            put("ikev2RemoteId", profile.ikev2RemoteId)
         }
     }
     
@@ -283,6 +285,8 @@ class ProfileRepository(context: Context) {
             wgAddress = json.optString("wgAddress", ""),
             wgReserved = json.optString("wgReserved", ""),
             wgKeepalive = json.optInt("wgKeepalive", 0),
+            ikev2AuthType = json.optString("ikev2AuthType", "eap").ifBlank { "eap" },
+            ikev2RemoteId = json.optString("ikev2RemoteId", ""),
             subscriptionId = json.optString("subscriptionId", "").ifEmpty { null }
         )
     }

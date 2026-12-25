@@ -62,6 +62,14 @@ fun SettingsScreen(
     bypassPrivateIps: Boolean,
     blockAds: Boolean = false,
     blockMalware: Boolean = false,
+    autoFailover: Boolean = false,
+    autoConnectOnLaunch: Boolean = false,
+    autoConnectOnBoot: Boolean = false,
+    tlsFragment: Boolean = false,
+    tlsRecordFragment: Boolean = false,
+    chainProxyProfileId: String = "",
+    availableProfiles: List<com.vpnapp.data.VpnProfile> = emptyList(),
+    selectedProfileId: String? = null,
     forceXhttpStreamUp: Boolean,
     onForceXhttpStreamUpChange: (Boolean) -> Unit,
     excludedApps: List<String>,
@@ -71,6 +79,19 @@ fun SettingsScreen(
     onBypassPrivateIpsChange: (Boolean) -> Unit,
     onBlockAdsChange: (Boolean) -> Unit = {},
     onBlockMalwareChange: (Boolean) -> Unit = {},
+    onAutoFailoverChange: (Boolean) -> Unit = {},
+    onAutoConnectOnLaunchChange: (Boolean) -> Unit = {},
+    onAutoConnectOnBootChange: (Boolean) -> Unit = {},
+    onTlsFragmentChange: (Boolean) -> Unit = {},
+    onTlsRecordFragmentChange: (Boolean) -> Unit = {},
+    onChainProxyProfileIdChange: (String) -> Unit = {},
+    customBypassDomains: String = "",
+    customBypassIps: String = "",
+    onCustomBypassSave: (String, String) -> Unit = { _, _ -> },
+    appLanguage: com.vpnapp.ui.i18n.AppLanguage = com.vpnapp.ui.i18n.AppLanguage.SYSTEM,
+    onAppLanguageChange: (com.vpnapp.ui.i18n.AppLanguage) -> Unit = {},
+    onExportSvpnBackup: (String) -> Unit = {},
+    onImportSvpnBackup: (String) -> Unit = {},
     onIranRulesUpdated: () -> Unit = {},
     onNavigateToSplitTunnel: () -> Unit,
     onOpenPrivacyPolicy: () -> Unit = {},
@@ -89,6 +110,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val strings = com.vpnapp.ui.i18n.LocalAppStrings.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var batteryUnrestricted by remember {
         mutableStateOf(
@@ -124,7 +146,7 @@ fun SettingsScreen(
         TopAppBar(
             title = {
                 Text(
-                    text = "Settings",
+                    text = strings.settingsTitle,
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                     color = CurrentTextPrimary
@@ -154,14 +176,41 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            SettingsSection(title = "Network & usage") {
+            SettingsSection(title = strings.languageTitle) {
+                var langExpanded by remember { mutableStateOf(false) }
+                Box {
+                    SettingsItem(
+                        title = strings.languageTitle,
+                        subtitle = "${appLanguage.displayName} · ${strings.languageSubtitle}",
+                        icon = Icons.Default.Translate,
+                        onClick = { langExpanded = true }
+                    )
+                    DropdownMenu(
+                        expanded = langExpanded,
+                        onDismissRequest = { langExpanded = false },
+                        modifier = Modifier.background(CurrentSurface)
+                    ) {
+                        com.vpnapp.ui.i18n.AppLanguage.entries.forEach { lang ->
+                            DropdownMenuItem(
+                                text = { Text(lang.displayName, color = CurrentTextPrimary) },
+                                onClick = {
+                                    onAppLanguageChange(lang)
+                                    langExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            SettingsSection(title = strings.networkAndUsage) {
                 SettingsItem(title="Share VPN over LAN & Kill Switch", subtitle="Proxy port, local sharing and Android protection",
                     icon=Icons.Default.Router, onClick=onNetworkTools)
                 SettingsItem(title="History of Usage", subtitle="Daily, weekly and custom date ranges",
                     icon=Icons.Default.History, onClick=onUsageHistory)
             }
             // Connection settings
-            SettingsSection(title = "Connection") {
+            SettingsSection(title = strings.connectionSection) {
                 // Bypass Iran Routes (top priority routing switch)
                 SettingsToggle(
                     title = "Bypass Iran Routes",
@@ -203,6 +252,36 @@ fun SettingsScreen(
                     icon = Icons.Default.Router,
                     checked = bypassPrivateIps,
                     onCheckedChange = onBypassPrivateIpsChange
+                )
+
+                Divider(color = CurrentSurfaceVariant)
+
+                SettingsToggle(
+                    title = "Smart Auto-Failover (urltest)",
+                    subtitle = if (autoFailover) "Health-checking subscription servers every 3 min and auto-switching to fastest" else "Automatically switch to the fastest healthy server when current server slows or fails",
+                    icon = Icons.Default.AutoAwesome,
+                    checked = autoFailover,
+                    onCheckedChange = onAutoFailoverChange
+                )
+
+                Divider(color = CurrentSurfaceVariant)
+
+                SettingsToggle(
+                    title = "Auto-Connect on Launch",
+                    subtitle = if (autoConnectOnLaunch) "Automatically connects last selected profile when opening SecureVPN" else "Stay disconnected when opening the app",
+                    icon = Icons.Default.PowerSettingsNew,
+                    checked = autoConnectOnLaunch,
+                    onCheckedChange = onAutoConnectOnLaunchChange
+                )
+
+                Divider(color = CurrentSurfaceVariant)
+
+                SettingsToggle(
+                    title = "Auto-Connect on Device Boot",
+                    subtitle = if (autoConnectOnBoot) "Automatically reconnects after phone/TV restart (requires granted VPN permission)" else "Do not start VPN automatically on reboot",
+                    icon = Icons.Default.RestartAlt,
+                    checked = autoConnectOnBoot,
+                    onCheckedChange = onAutoConnectOnBootChange
                 )
 
                 Divider(color = CurrentSurfaceVariant)
@@ -260,6 +339,50 @@ fun SettingsScreen(
                 )
             }
 
+            SettingsSection(title = strings.customBypassSection) {
+                var domainsDraft by remember(customBypassDomains) { mutableStateOf(customBypassDomains) }
+                var ipsDraft by remember(customBypassIps) { mutableStateOf(customBypassIps) }
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Enter one domain or IP/CIDR per line to route directly outside the VPN tunnel (applies live on V2Ray/sing-box).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CurrentTextSecondary
+                    )
+                    OutlinedTextField(
+                        value = domainsDraft,
+                        onValueChange = { domainsDraft = it },
+                        label = { Text("Custom Bypass Domains") },
+                        placeholder = { Text("example.com\nmycompany.local") },
+                        minLines = 2,
+                        maxLines = 5,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = ipsDraft,
+                        onValueChange = { ipsDraft = it },
+                        label = { Text("Custom Bypass IPs & Subnets") },
+                        placeholder = { Text("1.1.1.1\n10.50.0.0/16") },
+                        minLines = 2,
+                        maxLines = 5,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick = {
+                            onCustomBypassSave(domainsDraft, ipsDraft)
+                            android.widget.Toast.makeText(context, "Custom bypass rules saved", android.widget.Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.tvFocusHighlight(RoundedCornerShape(20.dp))
+                    ) {
+                        Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Save Custom Bypass Rules")
+                    }
+                }
+            }
+
             SettingsSection(title = "VPN Core Engine (Dual-Core)") {
                 VpnCoreMode.entries.forEachIndexed { index, mode ->
                     if (index > 0) Divider(color = CurrentSurfaceVariant)
@@ -304,7 +427,124 @@ fun SettingsScreen(
             }
 
             CoreUpdatesSection(onOpenAppUpdate = onCheckForUpdates)
+
+            SettingsSection(title = strings.antiCensorshipSection) {
+                SettingsToggle(
+                    title = "TLS Fragment (Anti-DPI)",
+                    subtitle = if (tlsFragment) "Splitting TLS ClientHello packets (sing-box TLS fragment + Xray finalmask)" else "Enable if ISP DPI blocks TLS handshakes",
+                    icon = Icons.Default.AutoFixHigh,
+                    checked = tlsFragment,
+                    onCheckedChange = onTlsFragmentChange
+                )
+                if (tlsFragment) {
+                    Divider(color = CurrentSurfaceVariant)
+                    SettingsToggle(
+                        title = "TLS Record Fragment (sing-box)",
+                        subtitle = "Additionally fragment TLS records at record layer on strict DPI networks",
+                        icon = Icons.Default.Layers,
+                        checked = tlsRecordFragment,
+                        onCheckedChange = onTlsRecordFragmentChange
+                    )
+                }
+                Divider(color = CurrentSurfaceVariant)
+                var chainMenuExpanded by remember { mutableStateOf(false) }
+                val chainCandidates = remember(availableProfiles, selectedProfileId) {
+                    availableProfiles.filter {
+                        it.id != selectedProfileId &&
+                            it.protocol != VpnProtocol.OPENCONNECT &&
+                            it.protocol != VpnProtocol.IKEV2 &&
+                            it.protocol != VpnProtocol.SSTP
+                    }
+                }
+                val currentChainName = chainCandidates.firstOrNull { it.id == chainProxyProfileId }
+                    ?.let { "${it.name} (${it.protocol.displayName})" } ?: "Off (Direct)"
+                Box {
+                    SettingsItem(
+                        title = "Proxy Chaining / WARP Relay",
+                        subtitle = "Entry relay: $currentChainName",
+                        icon = Icons.Default.Link,
+                        onClick = { chainMenuExpanded = true }
+                    )
+                    DropdownMenu(
+                        expanded = chainMenuExpanded,
+                        onDismissRequest = { chainMenuExpanded = false },
+                        modifier = Modifier.background(CurrentSurface)
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Off (Direct)", color = CurrentTextPrimary) },
+                            onClick = {
+                                onChainProxyProfileIdChange("")
+                                chainMenuExpanded = false
+                            }
+                        )
+                        chainCandidates.forEach { cand ->
+                            DropdownMenuItem(
+                                text = { Text("${cand.name} (${cand.protocol.displayName})", color = CurrentTextPrimary) },
+                                onClick = {
+                                    onChainProxyProfileIdChange(cand.id)
+                                    chainMenuExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+            }
             
+            SettingsSection(title = strings.backupSection) {
+                var backupPassword by remember { mutableStateOf("") }
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = strings.backupSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CurrentTextSecondary
+                    )
+                    OutlinedTextField(
+                        value = backupPassword,
+                        onValueChange = { backupPassword = it },
+                        label = { Text(strings.backupPasswordHint) },
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                if (backupPassword.length < 4) {
+                                    android.widget.Toast.makeText(context, "Password must be at least 4 characters", android.widget.Toast.LENGTH_SHORT).show()
+                                } else {
+                                    onExportSvpnBackup(backupPassword)
+                                }
+                            },
+                            modifier = Modifier.weight(1f).tvFocusHighlight(RoundedCornerShape(20.dp))
+                        ) {
+                            Icon(Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(strings.exportBackup)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                if (backupPassword.length < 4) {
+                                    android.widget.Toast.makeText(context, "Enter backup password first", android.widget.Toast.LENGTH_SHORT).show()
+                                } else {
+                                    onImportSvpnBackup(backupPassword)
+                                }
+                            },
+                            modifier = Modifier.weight(1f).tvFocusHighlight(RoundedCornerShape(20.dp))
+                        ) {
+                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(strings.importBackup)
+                        }
+                    }
+                }
+            }
+
             SettingsSection(title = "IP Routing") {
                 SettingsToggle(
                     title = "Prefer IPv6",

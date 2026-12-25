@@ -62,6 +62,7 @@ fun ProtocolChip(
 ) {
     val (icon, color) = when (protocol) {
         VpnProtocol.OPENCONNECT -> Icons.Default.VpnLock to CurrentAccent
+        VpnProtocol.IKEV2 -> Icons.Default.VpnKey to Color(0xFF00ACC1)
         VpnProtocol.SSTP -> Icons.Default.Security to SstpColor
         VpnProtocol.VLESS -> Icons.Default.Share to MaterialTheme.colorScheme.tertiary
         VpnProtocol.VMESS -> Icons.Default.Settings to MaterialTheme.colorScheme.tertiary
@@ -152,6 +153,7 @@ private fun ProtocolOption(
 ) {
     val (icon, color) = when (protocol) {
         VpnProtocol.OPENCONNECT -> Icons.Default.VpnLock to CurrentAccent
+        VpnProtocol.IKEV2 -> Icons.Default.VpnKey to Color(0xFF00ACC1)
         VpnProtocol.SSTP -> Icons.Default.Security to SstpColor
         VpnProtocol.VLESS -> Icons.Default.Share to MaterialTheme.colorScheme.tertiary
         VpnProtocol.VMESS -> Icons.Default.Settings to MaterialTheme.colorScheme.tertiary

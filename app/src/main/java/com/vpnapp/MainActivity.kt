@@ -128,8 +128,11 @@ class MainActivity : ComponentActivity() {
         }
         
         setContent {
+            val appLanguage by vpnViewModel.appLanguage.collectAsStateWithLifecycle()
             VPNAppTheme {
-                VpnApp(vpnViewModel, updateRequest)
+                com.vpnapp.ui.i18n.ProvideAppLanguage(appLanguage) {
+                    VpnApp(vpnViewModel, updateRequest)
+                }
             }
         }
     }
@@ -279,9 +282,18 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
             putExtra("bypass_iran", viewModel.bypassIran.value)
             // Pass bypass Private IPs setting
             putExtra("bypass_private_ips", viewModel.bypassPrivateIps.value)
-            // Pass content filtering settings
+            // Pass content filtering & failover settings
             putExtra("block_ads", viewModel.blockAds.value)
             putExtra("block_malware", viewModel.blockMalware.value)
+            putExtra("auto_failover", viewModel.autoFailover.value)
+            putExtra("tls_fragment", viewModel.tlsFragment.value)
+            putExtra("tls_fragment_packets", viewModel.tlsFragmentPackets.value)
+            putExtra("tls_fragment_length", viewModel.tlsFragmentLength.value)
+            putExtra("tls_fragment_interval", viewModel.tlsFragmentInterval.value)
+            putExtra("tls_record_fragment", viewModel.tlsRecordFragment.value)
+            putExtra("chain_proxy_profile_id", viewModel.chainProxyProfileId.value)
+            putExtra("custom_bypass_domains", viewModel.customBypassDomains.value)
+            putExtra("custom_bypass_ips", viewModel.customBypassIps.value)
             // Pass selected VPN core engine mode (Auto / sing-box / Xray-core)
             putExtra(VpnConnectionService.EXTRA_CORE_ENGINE, viewModel.coreEngineMode.value.key)
         }
@@ -398,12 +410,108 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
         }
     }
 
-    val connectWithSystemPermission: () -> Unit = {
-        val prepareIntent = VpnService.prepare(context)
-        if (prepareIntent != null) {
-            vpnPermissionLauncher.launch(prepareIntent)
+    val coroutineScope = rememberCoroutineScope()
+    var pendingSvpnExportPassword by remember { mutableStateOf<String?>(null) }
+    var pendingSvpnImportPassword by remember { mutableStateOf<String?>(null) }
+
+    val exportSvpnLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        val password = pendingSvpnExportPassword
+        pendingSvpnExportPassword = null
+        if (uri != null && !password.isNullOrEmpty()) {
+            coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val encrypted = com.vpnapp.data.SvpnBackupCodec.encrypt(
+                        profiles = viewModel.profiles.value,
+                        subscriptions = viewModel.subscriptions.value,
+                        password = password
+                    )
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(encrypted.toByteArray(Charsets.UTF_8))
+                    } ?: error("Could not open output file")
+                }.onSuccess {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        Toast.makeText(context, "Encrypted .svpn backup exported", Toast.LENGTH_LONG).show()
+                    }
+                }.onFailure { err ->
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        Toast.makeText(context, "Export failed: ${err.message}", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+    }
+
+    val importSvpnLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val password = pendingSvpnImportPassword
+        pendingSvpnImportPassword = null
+        if (uri != null && !password.isNullOrEmpty()) {
+            coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                        ?: error("Could not read backup file")
+                    com.vpnapp.data.SvpnBackupCodec.decrypt(raw, password)
+                }.onSuccess { restored ->
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        viewModel.restoreEncryptedBackup(restored)
+                        Toast.makeText(
+                            context,
+                            "Restored ${restored.profiles.size} profile(s) & ${restored.subscriptions.size} subscription(s)",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }.onFailure { err ->
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        Toast.makeText(context, err.message ?: "Restore failed", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+    }
+
+    // Native Android 11+ IKEv2 platform VPN consent launcher
+    val ikev2ConsentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            viewModel.completeIkev2Start()
         } else {
-            viewModel.prepareConnection(::startVpnService)
+            viewModel.cancelIkev2Consent()
+            Toast.makeText(context, "IKEv2 VPN permission denied", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val connectWithSystemPermission: () -> Unit = {
+        val currentTarget = selectedProfile
+        if (currentTarget?.protocol == VpnProtocol.IKEV2) {
+            viewModel.connectIkev2(currentTarget) { consentIntent ->
+                ikev2ConsentLauncher.launch(consentIntent)
+            }
+        } else {
+            val prepareIntent = VpnService.prepare(context)
+            if (prepareIntent != null) {
+                vpnPermissionLauncher.launch(prepareIntent)
+            } else {
+                viewModel.prepareConnection(::startVpnService)
+            }
+        }
+    }
+
+    val autoConnectOnLaunch by viewModel.autoConnectOnLaunch.collectAsStateWithLifecycle()
+    var autoConnectAttempted by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(autoConnectOnLaunch, vpnDisclosureAccepted, selectedProfile?.id) {
+        if (!autoConnectAttempted && autoConnectOnLaunch && vpnDisclosureAccepted &&
+            selectedProfile != null && connectionInfo.state == ConnectionState.DISCONNECTED &&
+            VpnService.prepare(context) == null
+        ) {
+            val profile = selectedProfile!!
+            if (TunnelEncryptionPolicy.blockingReason(profile) == null) {
+                autoConnectAttempted = true
+                viewModel.prepareConnection(::startVpnService)
+            }
         }
     }
     
@@ -411,8 +519,12 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
     val requestVpnPermissionAndConnect: () -> Unit = {
         val profile = selectedProfile
         if (connectionInfo.state == ConnectionState.CONNECTED) {
-            stopVpnService()
-            viewModel.toggleConnection()
+            if (connectionInfo.profile?.protocol == VpnProtocol.IKEV2) {
+                viewModel.disconnectIkev2()
+            } else {
+                stopVpnService()
+                viewModel.toggleConnection()
+            }
         } else if (profile == null) {
             Toast.makeText(context, "Select a profile first", Toast.LENGTH_SHORT).show()
         } else if (connectionInfo.state == ConnectionState.CONNECTING || connectionInfo.state == ConnectionState.DISCONNECTING) {
@@ -534,6 +646,14 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
             val bypassPrivateIps by viewModel.bypassPrivateIps.collectAsStateWithLifecycle()
             val blockAds by viewModel.blockAds.collectAsStateWithLifecycle()
             val blockMalware by viewModel.blockMalware.collectAsStateWithLifecycle()
+            val autoFailover by viewModel.autoFailover.collectAsStateWithLifecycle()
+            val autoConnectOnBoot by viewModel.autoConnectOnBoot.collectAsStateWithLifecycle()
+            val tlsFragment by viewModel.tlsFragment.collectAsStateWithLifecycle()
+            val tlsRecordFragment by viewModel.tlsRecordFragment.collectAsStateWithLifecycle()
+            val chainProxyProfileId by viewModel.chainProxyProfileId.collectAsStateWithLifecycle()
+            val customBypassDomains by viewModel.customBypassDomains.collectAsStateWithLifecycle()
+            val customBypassIps by viewModel.customBypassIps.collectAsStateWithLifecycle()
+            val appLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
             val forceXhttpStreamUp by viewModel.forceXhttpStreamUp.collectAsStateWithLifecycle()
             val coreEngineMode by viewModel.coreEngineMode.collectAsStateWithLifecycle()
             
@@ -558,6 +678,14 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
                 bypassPrivateIps = bypassPrivateIps,
                 blockAds = blockAds,
                 blockMalware = blockMalware,
+                autoFailover = autoFailover,
+                autoConnectOnLaunch = autoConnectOnLaunch,
+                autoConnectOnBoot = autoConnectOnBoot,
+                tlsFragment = tlsFragment,
+                tlsRecordFragment = tlsRecordFragment,
+                chainProxyProfileId = chainProxyProfileId,
+                availableProfiles = profiles,
+                selectedProfileId = selectedProfile?.id,
                 forceXhttpStreamUp = forceXhttpStreamUp,
                 onForceXhttpStreamUpChange = viewModel::setForceXhttpStreamUp,
                 excludedApps = excludedApps,
@@ -567,6 +695,32 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
                 onBypassPrivateIpsChange = { viewModel.setBypassPrivateIps(it) },
                 onBlockAdsChange = { viewModel.setBlockAds(it) },
                 onBlockMalwareChange = { viewModel.setBlockMalware(it) },
+                onAutoFailoverChange = { viewModel.setAutoFailover(it) },
+                onAutoConnectOnLaunchChange = { viewModel.setAutoConnectOnLaunch(it) },
+                onAutoConnectOnBootChange = { viewModel.setAutoConnectOnBoot(it) },
+                onTlsFragmentChange = { viewModel.setTlsFragment(it) },
+                onTlsRecordFragmentChange = { rec ->
+                    viewModel.setTlsFragmentConfig(
+                        viewModel.tlsFragmentPackets.value,
+                        viewModel.tlsFragmentLength.value,
+                        viewModel.tlsFragmentInterval.value,
+                        rec
+                    )
+                },
+                onChainProxyProfileIdChange = { viewModel.setChainProxyProfileId(it) },
+                customBypassDomains = customBypassDomains,
+                customBypassIps = customBypassIps,
+                onCustomBypassSave = { domains, ips -> viewModel.setCustomBypassRules(domains, ips) },
+                appLanguage = appLanguage,
+                onAppLanguageChange = viewModel::setAppLanguage,
+                onExportSvpnBackup = { password ->
+                    pendingSvpnExportPassword = password
+                    exportSvpnLauncher.launch("securevpn-backup.svpn")
+                },
+                onImportSvpnBackup = { password ->
+                    pendingSvpnImportPassword = password
+                    importSvpnLauncher.launch(arrayOf("*/*"))
+                },
                 onIranRulesUpdated = { viewModel.reloadRoutingForUpdatedIranRules() },
                 onNavigateToSplitTunnel = { navController.navigate("split_tunnel") },
                 onOpenPrivacyPolicy = {

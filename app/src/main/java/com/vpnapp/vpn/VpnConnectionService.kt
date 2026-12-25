@@ -268,6 +268,7 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
     private fun markConnectionStarted() {
         sessionClock.start()
         connectionStartTime = sessionClock.startedWallMillis
+        SecureVpnTileService.requestRefresh(this)
         if (BuildConfig.CONNECTED_CPU_LOCK) return
         // Setup is complete; permit screen-off suspend during the established session.
         try { if (wakeLock?.isHeld == true) wakeLock?.release() }
@@ -502,6 +503,7 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
 
     private fun releaseConnectionResources() = synchronized(routingLock) {
         _isRunning.value = false
+        SecureVpnTileService.requestRefresh(this)
         connectionStartTime = 0L
         sessionClock.clear()
         unregisterPowerStateReceiver()
@@ -697,6 +699,23 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
                 val bypassPrivateIps = intent.getBooleanExtra("bypass_private_ips", prefs.getBoolean("bypass_private_ips", true))
                 val blockAds = intent.getBooleanExtra("block_ads", prefs.getBoolean(TunnelPreferences.BLOCK_ADS_KEY, false))
                 val blockMalware = intent.getBooleanExtra("block_malware", prefs.getBoolean(TunnelPreferences.BLOCK_MALWARE_KEY, false))
+                val autoFailover = intent.getBooleanExtra("auto_failover", prefs.getBoolean(TunnelPreferences.AUTO_FAILOVER_KEY, false))
+                val tlsFragment = intent.getBooleanExtra("tls_fragment", prefs.getBoolean(TunnelPreferences.TLS_FRAGMENT_KEY, false))
+                val tlsFragmentPackets = intent.getStringExtra("tls_fragment_packets")
+                    ?: prefs.getString(TunnelPreferences.TLS_FRAGMENT_PACKETS_KEY, "tlshello") ?: "tlshello"
+                val tlsFragmentLength = intent.getStringExtra("tls_fragment_length")
+                    ?: prefs.getString(TunnelPreferences.TLS_FRAGMENT_LENGTH_KEY, "10-50") ?: "10-50"
+                val tlsFragmentInterval = intent.getStringExtra("tls_fragment_interval")
+                    ?: prefs.getString(TunnelPreferences.TLS_FRAGMENT_INTERVAL_KEY, "10-20") ?: "10-20"
+                val tlsRecordFragment = intent.getBooleanExtra("tls_record_fragment", prefs.getBoolean(TunnelPreferences.TLS_RECORD_FRAGMENT_KEY, false))
+                val chainProxyProfileId = intent.getStringExtra("chain_proxy_profile_id")
+                    ?: prefs.getString(TunnelPreferences.CHAIN_PROXY_PROFILE_ID_KEY, "") ?: ""
+                val customBypassDomainsRaw = intent.getStringExtra("custom_bypass_domains")
+                    ?: prefs.getString(TunnelPreferences.CUSTOM_BYPASS_DOMAINS_KEY, "") ?: ""
+                val customBypassIpsRaw = intent.getStringExtra("custom_bypass_ips")
+                    ?: prefs.getString(TunnelPreferences.CUSTOM_BYPASS_IPS_KEY, "") ?: ""
+                val customBypassDomains = TunnelPreferences.parseBypassDomains(customBypassDomainsRaw)
+                val customBypassIps = TunnelPreferences.parseBypassIps(customBypassIpsRaw)
                 val usesV2RaySettings = currentProtocol.usesV2RaySettings
                 val savedMtu = TunnelPreferences.mtu(prefs, usesV2RaySettings)
                 val mtu = intent.getIntExtra(EXTRA_MTU, savedMtu).takeIf { it in TunnelPreferences.mtuRange } ?: savedMtu
@@ -704,6 +723,15 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
                 currentBypassPrivateIps = bypassPrivateIps
                 currentBlockAds = blockAds
                 currentBlockMalware = blockMalware
+                currentAutoFailover = autoFailover
+                currentTlsFragment = tlsFragment
+                currentTlsFragmentPackets = tlsFragmentPackets
+                currentTlsFragmentLength = tlsFragmentLength
+                currentTlsFragmentInterval = tlsFragmentInterval
+                currentTlsRecordFragment = tlsRecordFragment
+                currentChainProxyProfileId = chainProxyProfileId
+                currentCustomBypassDomains = customBypassDomains
+                currentCustomBypassIps = customBypassIps
 
                 // Extract V2Ray params if applicable
                 if (usesV2RaySettings) {
@@ -762,7 +790,14 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
                         bypassIranRoutes = bypassIran,
                         bypassPrivateIps = bypassPrivateIps,
                         blockAds = blockAds,
-                        blockMalware = blockMalware
+                        blockMalware = blockMalware,
+                        tlsFragment = tlsFragment,
+                        tlsFragmentPackets = tlsFragmentPackets,
+                        tlsFragmentLength = tlsFragmentLength,
+                        tlsFragmentInterval = tlsFragmentInterval,
+                        tlsRecordFragment = tlsRecordFragment,
+                        customBypassDomains = customBypassDomains,
+                        customBypassIps = customBypassIps
                     )
                     Log.d(TAG, "V2Ray profile: Proto=$currentProtocol, BypassIran=$bypassIran, BypassPrivateIps=$bypassPrivateIps")
                 }
@@ -842,18 +877,40 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
                         currentBypassPrivateIps = intent.getBooleanExtra("bypass_private_ips", currentBypassPrivateIps)
                         currentBlockAds = intent.getBooleanExtra("block_ads", currentBlockAds)
                         currentBlockMalware = intent.getBooleanExtra("block_malware", currentBlockMalware)
+                        currentAutoFailover = intent.getBooleanExtra("auto_failover", currentAutoFailover)
+                        currentTlsFragment = intent.getBooleanExtra("tls_fragment", currentTlsFragment)
+                        intent.getStringExtra("tls_fragment_packets")?.let { currentTlsFragmentPackets = it }
+                        intent.getStringExtra("tls_fragment_length")?.let { currentTlsFragmentLength = it }
+                        intent.getStringExtra("tls_fragment_interval")?.let { currentTlsFragmentInterval = it }
+                        currentTlsRecordFragment = intent.getBooleanExtra("tls_record_fragment", currentTlsRecordFragment)
+                        intent.getStringExtra("chain_proxy_profile_id")?.let { currentChainProxyProfileId = it }
+                        intent.getStringExtra("custom_bypass_domains")?.let {
+                            currentCustomBypassDomains = TunnelPreferences.parseBypassDomains(it)
+                        }
+                        intent.getStringExtra("custom_bypass_ips")?.let {
+                            currentCustomBypassIps = TunnelPreferences.parseBypassIps(it)
+                        }
                         val profile = v2rayProfile ?: return@synchronized
                         val updated = profile.copy(
                             bypassIranRoutes = currentBypassIran,
                             bypassPrivateIps = currentBypassPrivateIps,
                             blockAds = currentBlockAds,
-                            blockMalware = currentBlockMalware
+                            blockMalware = currentBlockMalware,
+                            tlsFragment = currentTlsFragment,
+                            tlsFragmentPackets = currentTlsFragmentPackets,
+                            tlsFragmentLength = currentTlsFragmentLength,
+                            tlsFragmentInterval = currentTlsFragmentInterval,
+                            tlsRecordFragment = currentTlsRecordFragment,
+                            customBypassDomains = currentCustomBypassDomains,
+                            customBypassIps = currentCustomBypassIps
                         )
                         v2rayProfile = updated
                         try {
                             if (singBoxEngine?.isRunning() == true) {
                                 singBoxEngine?.runtimeDns=runtimeDns
-                                singBoxEngine?.reloadRouting(updated)
+                                val failoverList = if (currentAutoFailover) resolveFailoverCandidates(updated) else emptyList()
+                                val chainEntry = resolveChainEntryProfile(updated)
+                                singBoxEngine?.reloadRouting(updated, failoverList, chainEntry)
                             }
                         } catch (e: Exception) {
                             sendBroadcast(Intent(ACTION_VPN_STATUS).setPackage(packageName).apply {
@@ -1058,6 +1115,10 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
                 when (currentProtocol) {
                     VpnProtocol.SSTP -> connectSstp(serverIp, serverPort, username, password, skipCertVerify, bufferSize, tcpNoDelay)
                     VpnProtocol.OPENCONNECT -> connectOpenConnect(serverIp, serverPort, username, password, skipCertVerify, bufferSize, tcpNoDelay, disableDtls, mtu, useNative, openConnectGroup, openConnectGroupLabel)
+                    VpnProtocol.IKEV2 -> {
+                        Log.i(TAG, "IKEv2 is managed via Android VpnManager, stopping VpnService worker")
+                        disconnect()
+                    }
                     VpnProtocol.VLESS, VpnProtocol.VMESS, VpnProtocol.TROJAN,
                     VpnProtocol.SHADOWSOCKS, VpnProtocol.HYSTERIA2,
                     VpnProtocol.TUIC, VpnProtocol.ANYTLS, VpnProtocol.WIREGUARD -> {
@@ -1194,6 +1255,39 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
     private var currentBypassPrivateIps: Boolean = true
     private var currentBlockAds: Boolean = false
     private var currentBlockMalware: Boolean = false
+    private var currentAutoFailover: Boolean = false
+    private var currentTlsFragment: Boolean = false
+    private var currentTlsFragmentPackets: String = "tlshello"
+    private var currentTlsFragmentLength: String = "10-50"
+    private var currentTlsFragmentInterval: String = "10-20"
+    private var currentTlsRecordFragment: Boolean = false
+    private var currentChainProxyProfileId: String = ""
+    private var currentCustomBypassDomains: List<String> = emptyList()
+    private var currentCustomBypassIps: List<String> = emptyList()
+
+    private fun resolveChainEntryProfile(active: VpnProfile): VpnProfile? {
+        val id = currentChainProxyProfileId.trim()
+        if (id.isEmpty() || id == active.id || !active.protocol.usesV2RaySettings) return null
+        val saved = com.vpnapp.data.ProfileRepository.getInstance(applicationContext).loadProfiles()
+        return saved.firstOrNull { cand ->
+            cand.id == id && cand.protocol.usesV2RaySettings &&
+                com.vpnapp.data.TunnelEncryptionPolicy.blockingReason(cand) == null
+        }
+    }
+
+    private fun resolveFailoverCandidates(active: VpnProfile): List<VpnProfile> {
+        if (!currentAutoFailover || !active.protocol.usesV2RaySettings) return emptyList()
+        val saved = com.vpnapp.data.ProfileRepository.getInstance(applicationContext).loadProfiles()
+        val activeSaved = saved.firstOrNull { it.id == active.id }
+        val subId = activeSaved?.subscriptionId
+        val siblings = saved.filter { cand ->
+            cand.id != active.id &&
+                cand.protocol.usesV2RaySettings &&
+                (subId == null || cand.subscriptionId == subId) &&
+                com.vpnapp.data.TunnelEncryptionPolicy.blockingReason(cand) == null
+        }.take(15)
+        return if (siblings.isEmpty()) emptyList() else listOf(active) + siblings
+    }
     
     private suspend fun establishVpnInterface(privateIp: String, serverAddr: String, dnsServers: List<String>, mtu: Int = 1400) {
         // Broadcast that we are establishing interface
@@ -1547,7 +1641,12 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
             try {
                 updateState(ConnectionState.CONNECTING)
                 val targetProfile = v2rayProfile ?: profile
-                val desiredEngine = VpnCoreEngine.resolve(targetProfile, currentCoreMode)
+                val failoverCandidates = resolveFailoverCandidates(targetProfile)
+                val chainEntry = resolveChainEntryProfile(targetProfile)
+                val chainForcesSingBox = chainEntry != null &&
+                    (!VpnCoreEngine.supportsXray(chainEntry.protocol) || targetProfile.protocol == VpnProtocol.WIREGUARD)
+                val desiredEngine = if (failoverCandidates.size >= 2 || chainForcesSingBox) ActiveCoreEngine.SINGBOX
+                    else VpnCoreEngine.resolve(targetProfile, currentCoreMode)
                 var xrayPort: Int? = null
                 var startedXray: XrayEngine? = null
 
@@ -1572,8 +1671,18 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
                                 })
                             }
                         )
+                        val resolvedChainAddr = chainEntry?.let { c ->
+                            val cClean = c.serverAddress.removeSurrounding("[", "]")
+                            val cIsIp = cClean.matches(Regex("^\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}$")) || ':' in cClean
+                            if (cIsIp) cClean else SingBoxConfigGenerator.resolveServerAddress(cClean, applicationContext, dns.preferIpv6)
+                        }
                         try {
-                            xrayPort = xray.start(targetProfile, resolvedServerAddress = resolvedAddr)
+                            xrayPort = xray.start(
+                                targetProfile,
+                                resolvedServerAddress = resolvedAddr,
+                                chainEntryProfile = chainEntry,
+                                resolvedChainAddress = resolvedChainAddr
+                            )
                             startedXray = xray
                         } catch (xrayErr: Exception) {
                             xray.stop()
@@ -1790,7 +1899,12 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
                         xrayEngine = startedXray
                         singBoxEngine = engine
                         engine.runtimeDns = runtimeDns
-                        engine.start(v2rayProfile ?: profile, upstreamSocksPort = xrayPort)
+                        engine.start(
+                            v2rayProfile ?: profile,
+                            upstreamSocksPort = xrayPort,
+                            failoverCandidates = failoverCandidates,
+                            chainEntryProfile = if (xrayPort == null) chainEntry else null
+                        )
                     } else {
                         startedXray?.stop()
                     }

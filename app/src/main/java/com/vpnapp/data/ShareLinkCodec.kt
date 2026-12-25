@@ -34,6 +34,7 @@ object ShareLinkCodec {
             VpnProtocol.VLESS, VpnProtocol.VMESS, VpnProtocol.TUIC -> p.v2rayUuid.isNotBlank()
             VpnProtocol.TROJAN, VpnProtocol.SHADOWSOCKS, VpnProtocol.HYSTERIA2, VpnProtocol.ANYTLS -> p.password.isNotBlank()
             VpnProtocol.WIREGUARD -> p.wgPrivateKey.isNotBlank() && p.wgPublicKey.isNotBlank()
+            VpnProtocol.IKEV2 -> com.vpnapp.vpn.ikev2.Ikev2Engine.validateProfile(p) == null
             else -> p.username.isNotBlank() && p.password.isNotBlank()
         } }?.let(LinkImport::Profile)
     }
@@ -142,6 +143,16 @@ object ShareLinkCodec {
                     "keepalive" to if (profile.wgKeepalive > 0) profile.wgKeepalive.toString() else ""
                 )
             )
+            VpnProtocol.IKEV2 -> {
+                val auth = profile.ikev2AuthType.trim().lowercase().ifEmpty { "eap" }
+                val cred = if (auth == "psk") Uri.encode(profile.password)
+                    else "${Uri.encode(profile.username)}:${Uri.encode(profile.password)}"
+                link("ikev2", cred, linkedMapOf(
+                    "auth" to auth,
+                    "remoteId" to profile.ikev2RemoteId,
+                    "mtu" to profile.mtu.toString()
+                ))
+            }
             VpnProtocol.OPENCONNECT, VpnProtocol.SSTP -> link(profile.protocol.name.lowercase(),
                 "${Uri.encode(profile.username)}:${Uri.encode(profile.password)}", mapOf(
                     "insecure" to if (profile.skipCertificateVerification) "1" else "0",
