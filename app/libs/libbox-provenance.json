@@ -1,8 +1,8 @@
 {
   "project": "Leadaxe/sing-box-lx",
-  "version": "1.14.10-lx.60-securevpn.16k",
-  "source_tag": "v1.14.10-lx.60",
-  "source_url": "https://github.com/Leadaxe/sing-box-lx/tree/v1.14.10-lx.60",
+  "version": "1.14.11-lx.61-securevpn.16k",
+  "source_tag": "v1.14.11-lx.61",
+  "source_url": "https://github.com/Leadaxe/sing-box-lx/tree/v1.14.11-lx.61",
   "go": "1.27.2",
   "ndk": "30.0.16248370",
   "android_api": 26,
@@ -17,7 +17,7 @@
     [
       "submodules/sing-quic",
       "sing-quic-lx",
-      "39411bc86807817fde6338024bdfc4427e3d3587"
+      "30e3acfeeeb8dae026e05dd82334125642443917"
     ],
     [
       "submodules/sing-tun",
@@ -35,12 +35,12 @@
       "b7b549064094b3eb40cd9655a4e34ace277d7601"
     ]
   ],
-  "sha256": "1822aacb663ef1f85696cf592b6a9ef2e374c66361707de2f7124a97fee86924",
-  "release": "https://github.com/morezaGeek/SecureVPN-Android/releases/tag/v1.1.21",
+  "sha256": "39200ca0941f35aa33ff05f2cfa80c2857f961c0c2b095d737c87d698f6c3180",
+  "release": "https://github.com/morezaGeek/SecureVPN-Android/releases/tag/v1.1.26",
   "note": "Rebuilt from source for all four Android ABIs with explicit PT_LOAD/RELRO 16 KB alignment; all 64-bit ABIs pass audit-bundle-native.py (PT_LOAD 16384, GNU_RELRO end 16 KB aligned).",
   "previous": {
-    "version": "1.14.9-lx.55-securevpn.16k",
-    "sha256": "876dd9cd4a4c9520165938328845de05000616d6e7e4e3a5c89fd31c83a15598",
-    "release": "https://github.com/morezaGeek/SecureVPN-Android/releases/tag/v1.1.20"
+    "version": "1.14.10-lx.60-securevpn.16k",
+    "sha256": "1822aacb663ef1f85696cf592b6a9ef2e374c66361707de2f7124a97fee86924",
+    "release": "https://github.com/morezaGeek/SecureVPN-Android/releases/tag/v1.1.25"
   }
 }

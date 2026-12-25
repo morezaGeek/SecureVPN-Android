@@ -97,6 +97,13 @@ object XrayConfigGenerator {
                 ss.remove("finalmask")
                 val sockopt = ss.optJSONObject("sockopt") ?: JSONObject().also { ss.put("sockopt", it) }
                 sockopt.put("dialerProxy", "chain-entry")
+                ss.optJSONObject("xhttpSettings")
+                    ?.optJSONObject("extra")
+                    ?.optJSONObject("downloadSettings")
+                    ?.let { dl ->
+                        val dlSockopt = dl.optJSONObject("sockopt") ?: JSONObject().also { dl.put("sockopt", it) }
+                        dlSockopt.put("dialerProxy", "chain-entry")
+                    }
                 put(proxyOut)
                 put(buildProxyOutbound(effChain, tag = "chain-entry"))
             } else {
