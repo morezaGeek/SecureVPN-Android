@@ -257,8 +257,8 @@ fun SettingsScreen(
                 Divider(color = CurrentSurfaceVariant)
 
                 SettingsToggle(
-                    title = "Smart Auto-Failover (urltest)",
-                    subtitle = if (autoFailover) "Health-checking subscription servers every 3 min and auto-switching to fastest" else "Automatically switch to the fastest healthy server when current server slows or fails",
+                    title = "Smart Auto-Failover",
+                    subtitle = if (autoFailover) "Stays on your selected server while healthy; switches to a working backup only after ~10s timeout and notifies you" else "Stay on your selected server while healthy; auto-switch only if it times out for ~10 seconds",
                     icon = Icons.Default.AutoAwesome,
                     checked = autoFailover,
                     onCheckedChange = onAutoFailoverChange

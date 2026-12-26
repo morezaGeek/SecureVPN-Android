@@ -52,8 +52,14 @@ object SingBoxDelayTester {
         initialized = true
     }
 
-    suspend fun testProfileDelay(context: Context, profile: VpnProfile,
-        targetUrl: String = "https://www.google.com/generate_204", quickCheck: Boolean = false): Int = withContext(Dispatchers.IO) {
+    suspend fun testProfileDelay(
+        context: Context,
+        profile: VpnProfile,
+        targetUrl: String = "https://www.google.com/generate_204",
+        quickCheck: Boolean = false,
+        protectFd: ((Int) -> Boolean)? = null,
+        skipLibboxSetup: Boolean = false
+    ): Int = withContext(Dispatchers.IO) {
         testSlots.withPermit {
             withTimeoutOrNull(PROBE_TIMEOUT_MS) {
                 cancellableProbe { resources ->
@@ -63,9 +69,9 @@ object SingBoxDelayTester {
                         val coreMode = com.vpnapp.vpn.xray.VpnCoreEngine.readMode(context)
                         val engine = com.vpnapp.vpn.xray.VpnCoreEngine.resolve(profile, coreMode)
                         if (engine == com.vpnapp.vpn.xray.ActiveCoreEngine.XRAY && com.vpnapp.vpn.xray.XrayEngine.isAvailable(context)) {
-                            testXrayDelay(context, profile, targetUrl, quickCheck, resources)
+                            testXrayDelay(context, profile, targetUrl, quickCheck, resources, protectFd)
                         } else {
-                            testSingBoxDelay(context, profile, targetUrl, quickCheck, resources)
+                            testSingBoxDelay(context, profile, targetUrl, quickCheck, resources, protectFd, skipLibboxSetup)
                         }
                     }
                 }
@@ -124,17 +130,26 @@ object SingBoxDelayTester {
         profile: VpnProfile,
         target: String,
         quickCheck: Boolean,
-        resources: ProbeResources
+        resources: ProbeResources,
+        protectFd: ((Int) -> Boolean)? = null
     ): Int {
         return try {
-            val resolvedAddress = try {
-                InetAddress.getByName(profile.serverAddress).hostAddress ?: profile.serverAddress
-            } catch (_: Exception) {
-                profile.serverAddress
+            val cleanAddr = profile.serverAddress.removeSurrounding("[", "]")
+            val isIp = cleanAddr.matches(Regex("^\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}$")) || ':' in cleanAddr
+            val resolvedAddress = if (isIp) {
+                cleanAddr
+            } else if (protectFd != null) {
+                SingBoxConfigGenerator.resolveServerAddress(cleanAddr, context, preferIpv6 = false)
+            } else {
+                try {
+                    InetAddress.getByName(cleanAddr).hostAddress ?: cleanAddr
+                } catch (_: Exception) {
+                    cleanAddr
+                }
             }
             coroutineContext.ensureActive()
 
-            val xray = com.vpnapp.vpn.xray.XrayEngine(context)
+            val xray = com.vpnapp.vpn.xray.XrayEngine(context, protectFd = protectFd)
             resources.register { xray.stop() }
             xray.start(profile, resolvedServerAddress = resolvedAddress, includeHttpInbound = true)
             val testPort = xray.httpPort ?: return -1
@@ -195,7 +210,15 @@ object SingBoxDelayTester {
         }
     }
 
-    private suspend fun testSingBoxDelay(context: Context, profile: VpnProfile, target: String, quickCheck: Boolean, resources: ProbeResources): Int {
+    private suspend fun testSingBoxDelay(
+        context: Context,
+        profile: VpnProfile,
+        target: String,
+        quickCheck: Boolean,
+        resources: ProbeResources,
+        protectFd: ((Int) -> Boolean)? = null,
+        skipLibboxSetup: Boolean = false
+    ): Int {
         return try {
             val testPort = try {
                 ServerSocket(0).use { it.localPort }
@@ -203,13 +226,23 @@ object SingBoxDelayTester {
                 return -1
             }
 
-            initialize(context)
+            if (!skipLibboxSetup) {
+                initialize(context)
+            }
 
-            // Pre-resolve server domain to IP to bypass Go runtime DNS issues
-            val resolvedAddress = try {
-                InetAddress.getByName(profile.serverAddress).hostAddress ?: profile.serverAddress
-            } catch (e: Exception) {
-                profile.serverAddress
+            // Pre-resolve server domain to IP to bypass Go runtime DNS issues (using physical network when probing inside VpnService)
+            val cleanAddr = profile.serverAddress.removeSurrounding("[", "]")
+            val isIp = cleanAddr.matches(Regex("^\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}$")) || ':' in cleanAddr
+            val resolvedAddress = if (isIp) {
+                cleanAddr
+            } else if (protectFd != null) {
+                SingBoxConfigGenerator.resolveServerAddress(cleanAddr, context, preferIpv6 = false)
+            } else {
+                try {
+                    InetAddress.getByName(cleanAddr).hostAddress ?: cleanAddr
+                } catch (e: Exception) {
+                    cleanAddr
+                }
             }
 
             val resolvedProfile = profile.copy(
@@ -287,7 +320,9 @@ object SingBoxDelayTester {
             }
 
             val platformInterface = object : PlatformInterface {
-                override fun autoDetectInterfaceControl(fd: Int) {}
+                override fun autoDetectInterfaceControl(fd: Int) {
+                    protectFd?.invoke(fd)
+                }
                 override fun checkPlatformShell() {}
                 override fun clearDNSCache() {}
                 override fun closeDefaultInterfaceMonitor(listener: InterfaceUpdateListener?) {}
@@ -311,7 +346,7 @@ object SingBoxDelayTester {
                 override fun tailscaleHostname(): String = ""
                 override fun underAppStore(): Boolean = false
                 override fun underNetworkExtension(): Boolean = false
-                override fun usePlatformAutoDetectInterfaceControl(): Boolean = false
+                override fun usePlatformAutoDetectInterfaceControl(): Boolean = protectFd != null
                 override fun usePlatformBridge(): Boolean = false
                 override fun usePlatformShell(): Boolean = false
             }

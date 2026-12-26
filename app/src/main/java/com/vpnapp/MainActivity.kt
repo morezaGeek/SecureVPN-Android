@@ -168,6 +168,7 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
     val localAddresses by viewModel.localAddresses.collectAsStateWithLifecycle()
     val alwaysOn by viewModel.alwaysOn.collectAsStateWithLifecycle()
     val killSwitch by viewModel.killSwitch.collectAsStateWithLifecycle()
+    val failoverNotice by viewModel.failoverNotice.collectAsStateWithLifecycle()
     val connectionInfo by viewModel.connectionInfo.collectAsStateWithLifecycle()
     val profiles by viewModel.profiles.collectAsStateWithLifecycle()
     val selectedProfile by viewModel.selectedProfile.collectAsStateWithLifecycle()
@@ -330,17 +331,40 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
                     val mtu = intent.getIntExtra(VpnConnectionService.EXTRA_MTU, 1400)
                     val message = intent.getStringExtra("message")
                     val profileName = intent.getStringExtra(VpnConnectionService.EXTRA_PROFILE_NAME)
+                    val profileId = intent.getStringExtra(VpnConnectionService.EXTRA_PROFILE_ID)
                     val activeCore = intent.getStringExtra(VpnConnectionService.EXTRA_ACTIVE_CORE) ?: ""
+                    val failoverFromId = intent.getStringExtra(VpnConnectionService.EXTRA_FAILOVER_FROM_ID)
+                    val failoverFromName = intent.getStringExtra(VpnConnectionService.EXTRA_FAILOVER_FROM_NAME)
+                    val failoverReason = intent.getStringExtra(VpnConnectionService.EXTRA_FAILOVER_REASON)
+                    val failoverLatency = intent.getIntExtra(VpnConnectionService.EXTRA_FAILOVER_LATENCY, 0)
+                    val failoverTimestamp = intent.getLongExtra(VpnConnectionService.EXTRA_FAILOVER_TIMESTAMP, 0L)
                     
+                    // Check previous active profile BEFORE restoreActiveProfile overwrites it
+                    val prevActiveId = viewModel.connectionInfo.value.profile?.id
                     // If connected and profile name is provided, restore the correct profile selection
                     if (status == "CONNECTED" && profileName != null) {
                         viewModel.restoreActiveProfile(profileName,
-                            intent.getStringExtra(VpnConnectionService.EXTRA_PROFILE_ID),
+                            profileId,
                             intent.getStringExtra(VpnConnectionService.EXTRA_PROTOCOL))
                     }
                     
-                    viewModel.updateConnectionStatus(status, privateIp, serverIp, mtu, message,
-                        intent.getIntExtra("closed_worker_pid", 0), activeCore)
+                    viewModel.updateConnectionStatus(
+                        status = status,
+                        privateIp = privateIp,
+                        serverIp = serverIp,
+                        mtu = mtu,
+                        message = message,
+                        closedWorkerPid = intent.getIntExtra("closed_worker_pid", 0),
+                        activeCore = activeCore,
+                        failoverFromId = failoverFromId,
+                        failoverFromName = failoverFromName,
+                        failoverReason = failoverReason,
+                        failoverLatencyMs = failoverLatency,
+                        failoverTimestamp = failoverTimestamp,
+                        activeProfileId = profileId,
+                        activeProfileName = profileName,
+                        previousActiveProfileId = prevActiveId
+                    )
                 } else if (intent.action == VpnConnectionService.ACTION_VPN_STATS) {
                     val rx = intent.getLongExtra(VpnConnectionService.EXTRA_RX_BYTES, 0L)
                     val tx = intent.getLongExtra(VpnConnectionService.EXTRA_TX_BYTES, 0L)
@@ -600,6 +624,9 @@ fun VpnApp(viewModel: VpnViewModel = viewModel(), updateRequest: Int = 0) {
                 updateVersion = updateVersion,
                 onOpenUpdate = { navController.navigate("app_updates") { launchSingleTop = true } },
                 onPlayUpdate = openPlayInternalUpdate,
+                failoverNotice = failoverNotice,
+                onSwitchBackFromFailover = viewModel::switchBackFromFailover,
+                onDismissFailoverNotice = viewModel::dismissFailoverNotice,
                 onAddSubscription = { url, name -> viewModel.addSubscription(url, name) },
                 onRefreshSubscription = { viewModel.refreshSubscription(it) },
                 onRefreshAllSubscriptions = { viewModel.refreshAllSubscriptions() },

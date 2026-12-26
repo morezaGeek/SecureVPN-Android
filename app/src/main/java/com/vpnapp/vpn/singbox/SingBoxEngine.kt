@@ -195,6 +195,34 @@ class SingBoxEngine(
         logDnsMode()
     }
 
+    /**
+     * Seamlessly switches the running sing-box tunnel to a different profile (for timeout-driven
+     * Smart Failover or one-click Switch Back) without tearing down the Android VpnService session.
+     */
+    @Synchronized
+    fun switchProfileAndReload(
+        profile: VpnProfile,
+        upstreamSocksPort: Int? = null,
+        chainEntryProfile: VpnProfile? = activeChainEntry
+    ) {
+        check(isRunning.get()) { "Sing-box is not running" }
+        protectOpenConnectSockets = upstreamSocksPort == null && profile.protocol == com.vpnapp.data.VpnProtocol.OPENCONNECT
+        xrayUpstreamPort = upstreamSocksPort
+        activeFailoverCandidates = emptyList()
+        activeChainEntry = chainEntryProfile
+        val config = SingBoxConfigGenerator.generate(
+            profile, context, probeEndpoint, runtimeDns, upstreamSocksPort, emptyList(), chainEntryProfile
+        )
+        val server = checkNotNull(commandServer) { "Sing-box command server is unavailable" }
+        synchronized(trafficLock) { trafficGeneration++ }
+        trafficClient?.disconnect(); trafficClient = null
+        server.startOrReloadService(config, OverrideOptions())
+        synchronized(trafficLock) { nativeRx = 0; nativeTx = 0 }
+        startTrafficClient()
+        File(context.cacheDir, "sing-box-config.json").writeText(config)
+        callback.onLog("Switched active server to ${profile.name}")
+    }
+
     private fun logDnsMode() {
         val dns = runtimeDns ?: TunnelDnsSettings.fromPreferences(context.getSharedPreferences("vpn_app_prefs", 0))
         callback.onLog(if (dns.fakeIp) "DNS mode: FakeIP (destination resolution on the VPN server)"

@@ -69,6 +69,13 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
     private val notificationLock = Any()
     private var notificationMonitor: Job? = null
     private var sessionMonitor: Job? = null
+    private var failoverWatchdogJob: Job? = null
+    @Volatile private var failoverFromId: String? = null
+    @Volatile private var failoverFromName: String? = null
+    @Volatile private var failoverReason: String? = null
+    @Volatile private var failoverLatencyMs: Int = 0
+    @Volatile private var failoverTimestamp: Long = 0L
+    private val failoverSwitchInProgress = java.util.concurrent.atomic.AtomicBoolean(false)
     private val uiVisible = MutableStateFlow(false)
     private var lanCallback: android.net.ConnectivityManager.NetworkCallback? = null
     private var lastLanStatus: LanProxyStatus? = null
@@ -457,6 +464,7 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
     private fun disconnect() {
         if (!isDisconnecting.compareAndSet(false, true)) return
         isCancellationRequested.set(true)
+        stopFailoverWatchdog()
         connectionTimeoutJob?.cancel()
         connectionTimeoutJob = null
         beginShutdown()
@@ -503,6 +511,8 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
 
     private fun releaseConnectionResources() = synchronized(routingLock) {
         _isRunning.value = false
+        stopFailoverWatchdog()
+        clearFailoverMeta()
         SecureVpnTileService.requestRefresh(this)
         connectionStartTime = 0L
         sessionClock.clear()
@@ -563,6 +573,8 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
         const val ACTION_UI_VISIBILITY = "com.vpnapp.UI_VISIBILITY"
         const val EXTRA_UI_VISIBLE = "ui_visible"
         const val ACTION_UPDATE_ROUTING = "com.vpnapp.UPDATE_ROUTING"
+        const val ACTION_UPDATE_FAILOVER = "com.vpnapp.UPDATE_FAILOVER"
+        const val ACTION_SWITCH_PROFILE = "com.vpnapp.SWITCH_PROFILE"
         const val ACTION_RESTORE_NOTIFICATION = "com.vpnapp.RESTORE_NOTIFICATION"
         
         const val EXTRA_STATUS = "status"
@@ -598,6 +610,11 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
         const val EXTRA_PUBLIC_IP = "public_ip"
         const val EXTRA_CORE_ENGINE = "core_engine"
         const val EXTRA_ACTIVE_CORE = "active_core"
+        const val EXTRA_FAILOVER_FROM_ID = "failover_from_id"
+        const val EXTRA_FAILOVER_FROM_NAME = "failover_from_name"
+        const val EXTRA_FAILOVER_REASON = "failover_reason"
+        const val EXTRA_FAILOVER_LATENCY = "failover_latency"
+        const val EXTRA_FAILOVER_TIMESTAMP = "failover_timestamp"
         
         private const val NOTIFICATION_CHANNEL_ID = "vpn_channel"
         private const val NOTIFICATION_ID = 1
@@ -862,6 +879,51 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
                     stopSelf(startId)
                 }
             }
+            ACTION_UPDATE_FAILOVER -> {
+                val enabled = intent.getBooleanExtra("auto_failover", currentAutoFailover)
+                val changed = enabled != currentAutoFailover
+                currentAutoFailover = enabled
+                if (_isRunning.value && !isDisconnecting.get() && !isCancellationRequested.get()) {
+                    if (enabled) {
+                        startFailoverWatchdog(SmartFailoverPolicy.INITIAL_GRACE_MS)
+                        if (changed) {
+                            sendBroadcast(Intent(ACTION_VPN_STATUS).setPackage(packageName).apply {
+                                putExtra(EXTRA_STATUS, "LOG")
+                                putExtra("message", "Smart Auto-Failover enabled: monitoring active server for timeouts (~10s)")
+                            })
+                        }
+                    } else {
+                        stopFailoverWatchdog()
+                        if (changed) {
+                            sendBroadcast(Intent(ACTION_VPN_STATUS).setPackage(packageName).apply {
+                                putExtra(EXTRA_STATUS, "LOG")
+                                putExtra("message", "Smart Auto-Failover disabled")
+                            })
+                        }
+                    }
+                } else if (!_isRunning.value && !isConnecting.get()) {
+                    stopSelf(startId)
+                }
+            }
+            ACTION_SWITCH_PROFILE -> {
+                val targetId = intent.getStringExtra(EXTRA_PROFILE_ID)
+                if (!targetId.isNullOrBlank() && _isRunning.value && !isDisconnecting.get() && !isCancellationRequested.get()) {
+                    serviceScope?.launch(Dispatchers.IO) {
+                        val saved = com.vpnapp.data.ProfileRepository.getInstance(applicationContext).loadProfiles()
+                        val target = saved.firstOrNull { it.id == targetId && it.protocol.usesV2RaySettings }
+                        if (target != null) {
+                            hotSwapProfile(
+                                target = target,
+                                failoverFrom = null,
+                                failoverReason = null,
+                                failoverLatencyMs = 0
+                            )
+                        }
+                    }
+                } else if (!_isRunning.value && !isConnecting.get()) {
+                    stopSelf(startId)
+                }
+            }
             ACTION_UPDATE_ROUTING -> {
                 val newDns = TunnelDnsSettings.read(intent)
                 serviceScope?.launch {
@@ -872,7 +934,6 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
                             // Changing the IP family takes effect on the next connection.
                             runtimeDns = newDns.copy(preferIpv6 = runtimeDns?.preferIpv6 == true)
                         }
-                        val prefs = getSharedPreferences("vpn_app_prefs", Context.MODE_PRIVATE)
                         currentBypassIran = intent.getBooleanExtra("bypass_iran", currentBypassIran)
                         currentBypassPrivateIps = intent.getBooleanExtra("bypass_private_ips", currentBypassPrivateIps)
                         currentBlockAds = intent.getBooleanExtra("block_ads", currentBlockAds)
@@ -908,9 +969,8 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
                         try {
                             if (singBoxEngine?.isRunning() == true) {
                                 singBoxEngine?.runtimeDns=runtimeDns
-                                val failoverList = if (currentAutoFailover) resolveFailoverCandidates(updated) else emptyList()
                                 val chainEntry = resolveChainEntryProfile(updated)
-                                singBoxEngine?.reloadRouting(updated, failoverList, chainEntry)
+                                singBoxEngine?.reloadRouting(updated, emptyList(), chainEntry)
                             }
                         } catch (e: Exception) {
                             sendBroadcast(Intent(ACTION_VPN_STATUS).setPackage(packageName).apply {
@@ -920,6 +980,8 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
                             disconnect()
                         }
                     }
+                    if (currentAutoFailover) startFailoverWatchdog(SmartFailoverPolicy.INITIAL_GRACE_MS)
+                    else stopFailoverWatchdog()
                 }
             }
             ACTION_REQUEST_STATE -> {
@@ -947,6 +1009,7 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
                         putExtra(EXTRA_PUBLIC_IP, currentPublicIp)
                         putExtra(EXTRA_COUNTRY_CODE, currentCountryCode)
                         putExtra(EXTRA_ACTIVE_CORE, currentActiveCore)
+                        writeFailoverExtras(this)
                     })
                     // Also send current stats
                     val totals = counters()
@@ -1039,6 +1102,7 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
     
     private fun connect(profileName: String, serverIp: String, serverPort: Int, username: String, password: String, skipCertVerify: Boolean, bufferSize: Int, tcpNoDelay: Boolean, disableDtls: Boolean = false, mtu: Int = 1200, useNative: Boolean = true, openConnectGroup: String = "", openConnectGroupLabel: String = "") {
         usageSession=java.util.UUID.randomUUID().toString()
+        clearFailoverMeta()
         rxBytes.set(0);txBytes.set(0)
         currentMtu = mtu
         currentProfileName = profileName
@@ -1275,18 +1339,354 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
         }
     }
 
-    private fun resolveFailoverCandidates(active: VpnProfile): List<VpnProfile> {
-        if (!currentAutoFailover || !active.protocol.usesV2RaySettings) return emptyList()
-        val saved = com.vpnapp.data.ProfileRepository.getInstance(applicationContext).loadProfiles()
-        val activeSaved = saved.firstOrNull { it.id == active.id }
-        val subId = activeSaved?.subscriptionId
-        val siblings = saved.filter { cand ->
-            cand.id != active.id &&
-                cand.protocol.usesV2RaySettings &&
-                (subId == null || cand.subscriptionId == subId) &&
-                com.vpnapp.data.TunnelEncryptionPolicy.blockingReason(cand) == null
-        }.take(15)
-        return if (siblings.isEmpty()) emptyList() else listOf(active) + siblings
+    private fun clearFailoverMeta() {
+        failoverFromId = null
+        failoverFromName = null
+        failoverReason = null
+        failoverLatencyMs = 0
+        failoverTimestamp = 0L
+    }
+
+    private fun writeFailoverExtras(intent: Intent) {
+        val fromId = failoverFromId
+        val fromName = failoverFromName
+        if (!fromId.isNullOrBlank() && !fromName.isNullOrBlank()) {
+            intent.putExtra(EXTRA_FAILOVER_FROM_ID, fromId)
+            intent.putExtra(EXTRA_FAILOVER_FROM_NAME, fromName)
+            intent.putExtra(EXTRA_FAILOVER_REASON, failoverReason ?: "Timed out (~10s)")
+            intent.putExtra(EXTRA_FAILOVER_LATENCY, failoverLatencyMs)
+            intent.putExtra(EXTRA_FAILOVER_TIMESTAMP, failoverTimestamp)
+        }
+    }
+
+    private fun stopFailoverWatchdog() {
+        failoverWatchdogJob?.cancel()
+        failoverWatchdogJob = null
+    }
+
+    private fun isScreenInteractive(): Boolean = runCatching {
+        getSystemService(PowerManager::class.java)?.isInteractive != false
+    }.getOrDefault(true)
+
+    /**
+     * Probes the active tunnel end-to-end by racing two independent HTTPS 204 endpoints
+     * through the authenticated local `app-probe` proxy. Returns true if EITHER responds 200/204.
+     */
+    private suspend fun probeActiveTunnel(probe: com.vpnapp.vpn.singbox.ProbeEndpoint): Boolean = coroutineScope {
+        val endpoints = listOf(
+            "https://www.gstatic.com/generate_204",
+            "https://cp.cloudflare.com/generate_204"
+        )
+        val channel = kotlinx.coroutines.channels.Channel<Boolean>(capacity = endpoints.size)
+        val jobs = endpoints.map { endpoint ->
+            launch(Dispatchers.IO) {
+                val ok = withTimeoutOrNull(SmartFailoverPolicy.PROBE_TIMEOUT_MS.toLong() + 400L) {
+                    runCatching {
+                        com.vpnapp.util.cancellableProbe { resources ->
+                            val reg: (java.net.Socket) -> Unit = { s -> resources.register { s.close() } }
+                            com.vpnapp.util.ProbeHttp.open(java.net.URL(endpoint), registerSocket = reg) { host, port ->
+                                probe.connect(host, port, reg).apply {
+                                    soTimeout = SmartFailoverPolicy.PROBE_TIMEOUT_MS
+                                }
+                            }.use { http ->
+                                http.get(keepAlive = false).status in listOf(200, 204)
+                            }
+                        }
+                    }.getOrDefault(false)
+                } == true
+                channel.trySend(ok)
+            }
+        }
+        try {
+            var remaining = endpoints.size
+            while (remaining > 0) {
+                if (channel.receive()) return@coroutineScope true
+                remaining--
+            }
+            false
+        } finally {
+            jobs.forEach { it.cancel() }
+            channel.close()
+        }
+    }
+
+    /**
+     * Tests candidate backup servers directly over the physical network via `VpnService.protect(fd)`
+     * while keeping `tun0` up (zero traffic leaks, compatible with Always-On VPN).
+     */
+    private suspend fun findBestBackupCandidate(candidates: List<VpnProfile>): Pair<VpnProfile, Int>? = coroutineScope {
+        val sem = kotlinx.coroutines.sync.Semaphore(4)
+        val deferred = candidates.map { cand ->
+            async(Dispatchers.IO) {
+                sem.acquire()
+                try {
+                    if (isDisconnecting.get() || isCancellationRequested.get() || serviceDestroyed) {
+                        cand to -1
+                    } else {
+                        val ms = com.vpnapp.vpn.singbox.SingBoxDelayTester.testProfileDelay(
+                            context = applicationContext,
+                            profile = cand,
+                            targetUrl = "https://www.gstatic.com/generate_204",
+                            quickCheck = true,
+                            protectFd = { fd -> protect(fd) },
+                            skipLibboxSetup = true
+                        )
+                        cand to ms
+                    }
+                } finally {
+                    sem.release()
+                }
+            }
+        }
+        deferred.awaitAll()
+            .filter { it.second > 0 }
+            .minByOrNull { it.second }
+    }
+
+    /**
+     * Seamlessly switches the live sing-box / Xray connection to [target] without dropping `tun0`.
+     */
+    private suspend fun hotSwapProfile(
+        target: VpnProfile,
+        failoverFrom: VpnProfile?,
+        failoverReason: String?,
+        failoverLatencyMs: Int
+    ): Boolean {
+        if (!failoverSwitchInProgress.compareAndSet(false, true)) return false
+        try {
+            if (serviceDestroyed || isDisconnecting.get() || isCancellationRequested.get() || !_isRunning.value) {
+                return false
+            }
+            val updatedTarget = target.copy(
+                mtu = currentMtu,
+                bypassIranRoutes = currentBypassIran,
+                bypassPrivateIps = currentBypassPrivateIps,
+                blockAds = currentBlockAds,
+                blockMalware = currentBlockMalware,
+                tlsFragment = currentTlsFragment,
+                tlsFragmentPackets = currentTlsFragmentPackets,
+                tlsFragmentLength = currentTlsFragmentLength,
+                tlsFragmentInterval = currentTlsFragmentInterval,
+                tlsRecordFragment = currentTlsRecordFragment,
+                customBypassDomains = currentCustomBypassDomains,
+                customBypassIps = currentCustomBypassIps
+            )
+            val chainEntry = resolveChainEntryProfile(updatedTarget)
+            val chainForcesSingBox = chainEntry != null &&
+                (!VpnCoreEngine.supportsXray(chainEntry.protocol) || updatedTarget.protocol == VpnProtocol.WIREGUARD)
+            val desiredEngine = if (chainForcesSingBox) ActiveCoreEngine.SINGBOX
+                else VpnCoreEngine.resolve(updatedTarget, currentCoreMode)
+
+            var newXrayPort: Int? = null
+            var startedXray: XrayEngine? = null
+            if (desiredEngine == ActiveCoreEngine.XRAY && XrayEngine.isAvailable(applicationContext)) {
+                val dns = runtimeDns ?: TunnelDnsSettings.fromPreferences(
+                    applicationContext.getSharedPreferences("vpn_app_prefs", Context.MODE_PRIVATE)
+                )
+                val cleanAddr = updatedTarget.serverAddress.removeSurrounding("[", "]")
+                val isIp = cleanAddr.matches(Regex("^\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}$")) || ':' in cleanAddr
+                val resolvedAddr = if (isIp) cleanAddr else SingBoxConfigGenerator.resolveServerAddress(
+                    cleanAddr, applicationContext, dns.preferIpv6
+                )
+                val resolvedChainAddr = chainEntry?.let { c ->
+                    val cClean = c.serverAddress.removeSurrounding("[", "]")
+                    val cIsIp = cClean.matches(Regex("^\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}$")) || ':' in cClean
+                    if (cIsIp) cClean else SingBoxConfigGenerator.resolveServerAddress(cClean, applicationContext, dns.preferIpv6)
+                }
+                val xray = XrayEngine(
+                    context = applicationContext,
+                    protectFd = { fd -> protect(fd) },
+                    onLog = { msg ->
+                        sendBroadcast(Intent(ACTION_VPN_STATUS).setPackage(packageName).apply {
+                            putExtra(EXTRA_STATUS, "LOG")
+                            putExtra("message", msg)
+                        })
+                    }
+                )
+                try {
+                    newXrayPort = xray.start(
+                        updatedTarget,
+                        resolvedServerAddress = resolvedAddr,
+                        chainEntryProfile = chainEntry,
+                        resolvedChainAddress = resolvedChainAddr
+                    )
+                    startedXray = xray
+                } catch (err: Exception) {
+                    xray.stop()
+                    Log.w(TAG, "Hot-swap Xray start failed; falling back to sing-box", err)
+                }
+            }
+
+            synchronized(routingLock) {
+                if (serviceDestroyed || isDisconnecting.get() || isCancellationRequested.get() || singBoxEngine?.isRunning() != true) {
+                    startedXray?.stop()
+                    return false
+                }
+                val oldXray = xrayEngine
+                xrayEngine = startedXray
+                currentActiveCore = VpnCoreEngine.displayLabel(
+                    if (newXrayPort != null) ActiveCoreEngine.XRAY else ActiveCoreEngine.SINGBOX
+                )
+                singBoxEngine?.runtimeDns = runtimeDns
+                singBoxEngine?.switchProfileAndReload(
+                    profile = updatedTarget,
+                    upstreamSocksPort = newXrayPort,
+                    chainEntryProfile = if (newXrayPort == null) chainEntry else null
+                )
+                runCatching { oldXray?.stop() }
+
+                v2rayProfile = updatedTarget
+                currentProfileId = updatedTarget.id
+                currentProfileName = updatedTarget.name
+                currentProtocol = updatedTarget.protocol
+                _serverIp.value = updatedTarget.serverAddress
+                currentPublicIp = ""
+                currentCountryCode = null
+
+                if (failoverFrom != null) {
+                    failoverFromId = failoverFrom.id
+                    failoverFromName = failoverFrom.name
+                    this.failoverReason = failoverReason ?: "Timed out (~10s)"
+                    this.failoverLatencyMs = failoverLatencyMs
+                    failoverTimestamp = System.currentTimeMillis()
+                } else {
+                    clearFailoverMeta()
+                }
+            }
+
+            val statusSubtitle = if (failoverFrom != null) {
+                "Failover from ${failoverFrom.name}"
+            } else {
+                "Connected"
+            }
+            val notificationManager = getSystemService(NotificationManager::class.java)
+            notificationManager.notify(
+                NOTIFICATION_ID,
+                createNotification(updatedTarget.name, updatedTarget.serverAddress, statusSubtitle)
+            )
+
+            sendBroadcast(Intent(ACTION_VPN_STATUS).setPackage(packageName).apply {
+                putExtra(EXTRA_STATUS, STATUS_CONNECTED)
+                putExtra(EXTRA_PROFILE_ID, updatedTarget.id)
+                putExtra(EXTRA_PROFILE_NAME, updatedTarget.name)
+                putExtra(EXTRA_PROTOCOL, updatedTarget.protocol.name)
+                putExtra(EXTRA_PRIVATE_IP, "172.19.0.1")
+                putExtra(EXTRA_SERVER_IP, updatedTarget.serverAddress)
+                putExtra(EXTRA_MTU, currentMtu)
+                putExtra(EXTRA_ACTIVE_CORE, currentActiveCore)
+                writeFailoverExtras(this)
+                com.vpnapp.vpn.singbox.ProbeEndpoint.active?.writeTo(this)
+            })
+
+            val logMsg = if (failoverFrom != null) {
+                "Smart Failover: Switched from \"${failoverFrom.name}\" to \"${updatedTarget.name}\" (${failoverLatencyMs}ms) after ~10s timeout"
+            } else {
+                "Switched back to \"${updatedTarget.name}\""
+            }
+            sendBroadcast(Intent(ACTION_VPN_STATUS).setPackage(packageName).apply {
+                putExtra(EXTRA_STATUS, "LOG")
+                putExtra("message", logMsg)
+            })
+            Log.i(TAG, logMsg)
+            FileLogger.write(logMsg)
+            return true
+        } catch (e: Exception) {
+            Log.e(TAG, "Profile hot-swap failed: ${e.message}", e)
+            sendBroadcast(Intent(ACTION_VPN_STATUS).setPackage(packageName).apply {
+                putExtra(EXTRA_STATUS, "LOG")
+                putExtra("message", "Smart Failover switch failed: ${e.message}")
+            })
+            return false
+        } finally {
+            failoverSwitchInProgress.set(false)
+        }
+    }
+
+    private fun startFailoverWatchdog(initialGraceMs: Long = SmartFailoverPolicy.INITIAL_GRACE_MS) {
+        stopFailoverWatchdog()
+        if (!currentAutoFailover || !currentProtocol.usesV2RaySettings) return
+        failoverWatchdogJob = serviceScope?.launch(Dispatchers.IO) {
+            delay(initialGraceMs)
+            var consecutiveFailures = 0
+            while (isActive && _isRunning.value && !isDisconnecting.get() && !isCancellationRequested.get() && !serviceDestroyed) {
+                if (!currentAutoFailover) {
+                    consecutiveFailures = 0
+                    break
+                }
+                val probe = com.vpnapp.vpn.singbox.ProbeEndpoint.active
+                val active = v2rayProfile
+                if (probe == null || active == null || !active.protocol.usesV2RaySettings || failoverSwitchInProgress.get()) {
+                    consecutiveFailures = 0
+                    delay(2_000L)
+                    continue
+                }
+                val startedAt = android.os.SystemClock.elapsedRealtime()
+                val healthy = probeActiveTunnel(probe)
+                if (!isActive || !_isRunning.value || isDisconnecting.get() || isCancellationRequested.get() || !currentAutoFailover) {
+                    break
+                }
+                if (healthy) {
+                    consecutiveFailures = 0
+                    val interval = if (isScreenInteractive()) {
+                        SmartFailoverPolicy.HEALTHY_INTERVAL_INTERACTIVE_MS
+                    } else {
+                        SmartFailoverPolicy.HEALTHY_INTERVAL_IDLE_MS
+                    }
+                    delay(interval)
+                } else {
+                    consecutiveFailures++
+                    if (consecutiveFailures == 2) {
+                        sendBroadcast(Intent(ACTION_VPN_STATUS).setPackage(packageName).apply {
+                            putExtra(EXTRA_STATUS, "LOG")
+                            putExtra("message", "Smart Failover: \"${active.name}\" not responding (2/3 checks)...")
+                        })
+                    }
+                    if (consecutiveFailures >= SmartFailoverPolicy.FAILURE_THRESHOLD) {
+                        consecutiveFailures = 0
+                        val saved = com.vpnapp.data.ProfileRepository.getInstance(applicationContext).loadProfiles()
+                        val candidates = SmartFailoverPolicy.selectBackupCandidates(
+                            active = active,
+                            savedProfiles = saved,
+                            chainProxyProfileId = currentChainProxyProfileId
+                        )
+                        if (candidates.isEmpty()) {
+                            sendBroadcast(Intent(ACTION_VPN_STATUS).setPackage(packageName).apply {
+                                putExtra(EXTRA_STATUS, "LOG")
+                                putExtra("message", "Smart Failover: \"${active.name}\" timed out, but no backup servers are available.")
+                            })
+                            delay(SmartFailoverPolicy.NO_BACKUP_COOLDOWN_MS)
+                            continue
+                        }
+                        sendBroadcast(Intent(ACTION_VPN_STATUS).setPackage(packageName).apply {
+                            putExtra(EXTRA_STATUS, "LOG")
+                            putExtra("message", "Smart Failover: \"${active.name}\" timed out (~10s). Testing ${candidates.size} backup servers...")
+                        })
+                        val best = findBestBackupCandidate(candidates)
+                        if (!isActive || !_isRunning.value || isDisconnecting.get() || isCancellationRequested.get()) {
+                            break
+                        }
+                        if (best != null) {
+                            val switched = hotSwapProfile(
+                                target = best.first,
+                                failoverFrom = active,
+                                failoverReason = "Timed out (~10s)",
+                                failoverLatencyMs = best.second
+                            )
+                            delay(if (switched) SmartFailoverPolicy.POST_SWITCH_GRACE_MS else SmartFailoverPolicy.NO_BACKUP_COOLDOWN_MS)
+                        } else {
+                            sendBroadcast(Intent(ACTION_VPN_STATUS).setPackage(packageName).apply {
+                                putExtra(EXTRA_STATUS, "LOG")
+                                putExtra("message", "Smart Failover: No backup servers responded (internet may be offline). Staying on \"${active.name}\".")
+                            })
+                            delay(SmartFailoverPolicy.NO_BACKUP_COOLDOWN_MS)
+                        }
+                    } else {
+                        val elapsed = android.os.SystemClock.elapsedRealtime() - startedAt
+                        delay(SmartFailoverPolicy.retryDelayMs(elapsed))
+                    }
+                }
+            }
+        }
     }
     
     private suspend fun establishVpnInterface(privateIp: String, serverAddr: String, dnsServers: List<String>, mtu: Int = 1400) {
@@ -1641,11 +2041,10 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
             try {
                 updateState(ConnectionState.CONNECTING)
                 val targetProfile = v2rayProfile ?: profile
-                val failoverCandidates = resolveFailoverCandidates(targetProfile)
                 val chainEntry = resolveChainEntryProfile(targetProfile)
                 val chainForcesSingBox = chainEntry != null &&
                     (!VpnCoreEngine.supportsXray(chainEntry.protocol) || targetProfile.protocol == VpnProtocol.WIREGUARD)
-                val desiredEngine = if (failoverCandidates.size >= 2 || chainForcesSingBox) ActiveCoreEngine.SINGBOX
+                val desiredEngine = if (chainForcesSingBox) ActiveCoreEngine.SINGBOX
                     else VpnCoreEngine.resolve(targetProfile, currentCoreMode)
                 var xrayPort: Int? = null
                 var startedXray: XrayEngine? = null
@@ -1748,6 +2147,13 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
                         
                         // Start stats broadcaster
                         startStatsBroadcaster()
+                        if (currentAutoFailover && currentProtocol.usesV2RaySettings) {
+                            sendBroadcast(Intent(ACTION_VPN_STATUS).setPackage(packageName).apply {
+                                putExtra(EXTRA_STATUS, "LOG")
+                                putExtra("message", "Smart Auto-Failover armed: staying on selected server unless it times out (~10s)")
+                            })
+                            startFailoverWatchdog(SmartFailoverPolicy.INITIAL_GRACE_MS)
+                        }
                     }
 
                     override fun onStopped() {
@@ -1902,7 +2308,7 @@ class VpnConnectionService : VpnService() { //, V2RayVPNServiceSupportsSet { // 
                         engine.start(
                             v2rayProfile ?: profile,
                             upstreamSocksPort = xrayPort,
-                            failoverCandidates = failoverCandidates,
+                            failoverCandidates = emptyList(),
                             chainEntryProfile = if (xrayPort == null) chainEntry else null
                         )
                     } else {

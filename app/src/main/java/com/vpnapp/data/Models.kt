@@ -183,6 +183,16 @@ data class ConnectionStats(
 )
 
 // Current VPN connection state
+data class FailoverNotice(
+    val fromProfileId: String,
+    val fromProfileName: String,
+    val toProfileId: String,
+    val toProfileName: String,
+    val reason: String,
+    val latencyMs: Int = 0,
+    val timestamp: Long = System.currentTimeMillis()
+)
+
 data class VpnConnectionInfo(
     val state: ConnectionState = ConnectionState.DISCONNECTED,
     val profile: VpnProfile? = null,

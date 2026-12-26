@@ -110,6 +110,9 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
     private val _autoFailover = MutableStateFlow(false)
     val autoFailover: StateFlow<Boolean> = _autoFailover.asStateFlow()
 
+    private val _failoverNotice = MutableStateFlow<FailoverNotice?>(null)
+    val failoverNotice: StateFlow<FailoverNotice?> = _failoverNotice.asStateFlow()
+
     private val _autoConnectOnLaunch = MutableStateFlow(false)
     val autoConnectOnLaunch: StateFlow<Boolean> = _autoConnectOnLaunch.asStateFlow()
 
@@ -486,7 +489,37 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
             .edit()
             .putBoolean(TunnelPreferences.AUTO_FAILOVER_KEY, enabled)
             .apply()
-        applyRoutingSettings()
+        if (_connectionInfo.value.state in listOf(ConnectionState.CONNECTED, ConnectionState.CONNECTING)) {
+            val context = getApplication<Application>()
+            runCatching {
+                context.startService(android.content.Intent(context, VpnConnectionService::class.java).apply {
+                    action = VpnConnectionService.ACTION_UPDATE_FAILOVER
+                    putExtra("auto_failover", enabled)
+                })
+            }
+        }
+    }
+
+    fun dismissFailoverNotice() {
+        _failoverNotice.value = null
+    }
+
+    fun switchBackFromFailover() {
+        val notice = _failoverNotice.value ?: return
+        val original = _profiles.value.find { it.id == notice.fromProfileId }
+        _failoverNotice.value = null
+        if (original == null) return
+        if (_connectionInfo.value.state == ConnectionState.CONNECTED) {
+            val context = getApplication<Application>()
+            runCatching {
+                context.startService(android.content.Intent(context, VpnConnectionService::class.java).apply {
+                    action = VpnConnectionService.ACTION_SWITCH_PROFILE
+                    putExtra(VpnConnectionService.EXTRA_PROFILE_ID, original.id)
+                })
+            }
+        } else {
+            selectProfile(original)
+        }
     }
 
     fun setAutoConnectOnLaunch(enabled: Boolean) {
@@ -1048,6 +1081,7 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
     private fun connect() {
         refreshLocalAddresses()
         cancelLatencyTests()
+        _failoverNotice.value = null
         val profile = _selectedProfile.value ?: return
         
         // Set state to connecting - Service will handle the rest and broadcast updates
@@ -1085,7 +1119,15 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
         mtu: Int = 1400,
         message: String? = null,
         closedWorkerPid: Int = 0,
-        activeCore: String = ""
+        activeCore: String = "",
+        failoverFromId: String? = null,
+        failoverFromName: String? = null,
+        failoverReason: String? = null,
+        failoverLatencyMs: Int = 0,
+        failoverTimestamp: Long = 0L,
+        activeProfileId: String? = null,
+        activeProfileName: String? = null,
+        previousActiveProfileId: String? = null
     ) {
         val profile = _connectionInfo.value.profile ?: _selectedProfile.value
             ?: VpnProfile(id = "system", name = "System", serverAddress = "")
@@ -1094,7 +1136,40 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
             "CONNECTED" -> {
                 if (_connectionInfo.value.state == ConnectionState.DISCONNECTING) return
                 disconnectConfirmationJob?.cancel()
-                if (_connectionInfo.value.state == ConnectionState.CONNECTED) {
+                val hadFailover = !failoverFromId.isNullOrBlank() && !failoverFromName.isNullOrBlank()
+                val prevId = previousActiveProfileId ?: _connectionInfo.value.profile?.id
+                val effectiveProfileId = activeProfileId ?: profile.id
+                val effectiveProfileName = activeProfileName ?: profile.name
+                val profileChanged = prevId != null && effectiveProfileId != prevId
+
+                if (hadFailover) {
+                    val notice = FailoverNotice(
+                        fromProfileId = failoverFromId!!,
+                        fromProfileName = failoverFromName!!,
+                        toProfileId = effectiveProfileId,
+                        toProfileName = effectiveProfileName,
+                        reason = failoverReason ?: "Timed out (~10s)",
+                        latencyMs = failoverLatencyMs,
+                        timestamp = if (failoverTimestamp > 0L) failoverTimestamp else System.currentTimeMillis()
+                    )
+                    if (_failoverNotice.value?.timestamp != notice.timestamp ||
+                        _failoverNotice.value?.toProfileId != notice.toProfileId
+                    ) {
+                        _failoverNotice.value = notice
+                    }
+                    _profiles.value.find { it.id == effectiveProfileId }?.let { matched ->
+                        _selectedProfile.value = matched
+                        profileRepository.setSelectedProfileId(matched.id)
+                    }
+                } else if (profileChanged) {
+                    _failoverNotice.value = null
+                    _profiles.value.find { it.id == effectiveProfileId }?.let { matched ->
+                        _selectedProfile.value = matched
+                        profileRepository.setSelectedProfileId(matched.id)
+                    }
+                }
+
+                if (_connectionInfo.value.state == ConnectionState.CONNECTED && !profileChanged) {
                     if (activeCore.isNotBlank() && _connectionInfo.value.stats.activeCore != activeCore) {
                         _connectionInfo.update { it.copy(stats = it.stats.copy(activeCore = activeCore)) }
                     }
@@ -1123,19 +1198,24 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
                 }
                 
                 val coreNote = if (activeCore.isNotBlank()) " · Core: $activeCore" else ""
-                addLog(profile.id, profile.name, LogLevel.SUCCESS, "Connected! IP: $pIp, MTU: $mtu$coreNote")
+                val msgText = if (hadFailover && profileChanged) {
+                    "Smart Failover active: switched from \"$failoverFromName\" to \"$effectiveProfileName\"$coreNote"
+                } else {
+                    "Connected! IP: $pIp, MTU: $mtu$coreNote"
+                }
+                addLog(effectiveProfileId, effectiveProfileName, LogLevel.SUCCESS, msgText)
                 
                 // Update last connected time
                 _profiles.update { profiles ->
                     profiles.map { 
-                        if (it.id == profile.id) it.copy(lastConnected = System.currentTimeMillis())
+                        if (it.id == effectiveProfileId) it.copy(lastConnected = System.currentTimeMillis())
                         else it
                     }
                 }
                 
                 // Fetch geo info through VPN tunnel
                 fetchGeoInfo()
-                checkPing(profile.id, profile.name)
+                checkPing(effectiveProfileId, effectiveProfileName)
                 startLivePingLoop(initialDelayMs = LIVE_PING_INTERVAL_MS)
             }
             "DISCONNECTED" -> {
@@ -1147,6 +1227,7 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
                 }
                 disconnectConfirmationJob?.cancel()
                 disconnectConfirmationJob = null
+                _failoverNotice.value = null
                 probeNetwork = null
                 connectionGeneration++
                 geoInfoJob?.cancel()
@@ -1163,6 +1244,7 @@ class VpnViewModel @JvmOverloads constructor(application: Application,
                 addLog(profile.id, profile.name, LogLevel.INFO, "Disconnected")
             }
             "ERROR" -> {
+                _failoverNotice.value = null
                 connectionGeneration++
                 geoInfoJob?.cancel()
                 pingJob?.cancel()

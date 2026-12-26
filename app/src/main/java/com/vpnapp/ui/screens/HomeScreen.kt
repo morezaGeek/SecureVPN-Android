@@ -93,6 +93,9 @@ fun HomeScreen(
     updateVersion: String? = null,
     onOpenUpdate: () -> Unit = {},
     onPlayUpdate: (() -> Unit)? = null,
+    failoverNotice: FailoverNotice? = null,
+    onSwitchBackFromFailover: () -> Unit = {},
+    onDismissFailoverNotice: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showDeleteDialog by remember { mutableStateOf<VpnProfile?>(null) }
@@ -271,6 +274,15 @@ fun HomeScreen(
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         if (connected) ConnectionTimer(connectedTime = connectionInfo.stats.connectedTime)
+                    }
+
+                    if (connected && failoverNotice != null) {
+                        SmartFailoverNoticeBanner(
+                            notice = failoverNotice,
+                            isTv = true,
+                            onSwitchBack = onSwitchBackFromFailover,
+                            onDismiss = onDismissFailoverNotice
+                        )
                     }
 
                     if (smartPreparing) {
@@ -714,6 +726,15 @@ fun HomeScreen(
                 }
                 connectionInfo.errorMessage?.takeIf { connectionState == ConnectionState.ERROR }?.let {
                     Text(it, color = DisconnectedRed, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                }
+                if (connected && failoverNotice != null) {
+                    Spacer(Modifier.height(4.dp))
+                    SmartFailoverNoticeBanner(
+                        notice = failoverNotice,
+                        isTv = false,
+                        onSwitchBack = onSwitchBackFromFailover,
+                        onDismiss = onDismissFailoverNotice
+                    )
                 }
                 Spacer(Modifier.height(6.dp))
                 IpAddressDisplay(
@@ -1637,6 +1658,107 @@ fun formatExpire(expireSeconds: Long): String {
     if (diffSeconds <= 0) return "Expired"
     val days = diffSeconds / (24 * 3600)
     return if (days > 0) "$days Days left" else "Expires today"
+}
+
+@Composable
+private fun SmartFailoverNoticeBanner(
+    notice: FailoverNotice,
+    isTv: Boolean,
+    onSwitchBack: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val fromLabel = CountryFlagParser.stripFlagEmojis(notice.fromProfileName).ifBlank { notice.fromProfileName }
+    val toLabel = CountryFlagParser.stripFlagEmojis(notice.toProfileName).ifBlank { notice.toProfileName }
+    val latencySuffix = if (notice.latencyMs > 0) " (${notice.latencyMs}ms)" else ""
+    val amber = Color(0xFFF59E0B)
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = amber.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, amber.copy(alpha = 0.45f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AutoAwesome,
+                        contentDescription = null,
+                        tint = amber,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Smart Failover: $fromLabel → $toLabel$latencySuffix",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = CurrentTextPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(26.dp)
+                        .let { if (isTv) it.tvFocusHighlight(CircleShape) else it }
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Dismiss failover notice",
+                        tint = CurrentTextSecondary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = notice.reason,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CurrentTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    onClick = onSwitchBack,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    modifier = Modifier
+                        .height(30.dp)
+                        .let { if (isTv) it.tvFocusHighlight(RoundedCornerShape(16.dp)) else it }
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Undo,
+                        contentDescription = null,
+                        tint = amber,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "Switch back",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = amber,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
